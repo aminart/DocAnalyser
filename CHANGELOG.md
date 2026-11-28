@@ -5,6 +5,8 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ## [Non publié]
 
+## [2.11.1] — 2026-11-28
+
 ### Sécurité
 
 - Plus de CORS : aucune autre page, même une autre app sur localhost, ne peut lire les documents, les analyses ou
