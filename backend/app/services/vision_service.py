@@ -20,8 +20,9 @@ logger = logging.getLogger("analyse")
 
 VISION_PROMPT = (
     "Tu lis une image tirée d'un document professionnel : page scannée, schéma, graphique, photo de tableau "
-    "blanc, capture d'écran. Transcris fidèlement tout le texte lisible, dans l'ordre de lecture, sans rien "
-    "inventer, résumer ni corriger. Pour un tableau, écris une ligne par rangée, cellules séparées par « | ». "
+    "blanc, de notes manuscrites ou de post-it, capture d'écran. Transcris fidèlement tout le texte lisible, "
+    "imprimé ou manuscrit, dans l'ordre de lecture, sans rien inventer, résumer ni corriger. Pour des post-it ou "
+    "des notes éparses, une ligne par note ; un mot manuscrit illisible s'écrit [illisible]. Pour un tableau, écris une ligne par rangée, cellules séparées par « | ». "
     "Pour un schéma ou un graphique, décris ensuite en quelques phrases factuelles ce qu'il montre (éléments, "
     "liens, valeurs et unités lisibles). Pour une photo sans texte, une phrase de description suffit. Si l'image "
     "est purement décorative (logo, icône, fond, filigrane), réponds exactement : RIEN. Réponds en texte brut, "

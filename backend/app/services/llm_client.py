@@ -212,6 +212,31 @@ async def _send(client: httpx.AsyncClient, url: str, headers: dict[str, str], pa
         raise ServiceUnavailableError(f"erreur réseau : {exc}") from exc
 
 
+_CAPABILITIES: dict[tuple[str, str], tuple[str, ...]] = {}
+
+
+async def ollama_capabilities(base_url: str, model: str, ca_bundle: str = "") -> tuple[str, ...] | None:
+    """Capacités annoncées par Ollama pour un modèle (POST /api/show : « completion », « vision »…), ou None.
+
+    None : serveur injoignable, ou serveur local qui n'est pas Ollama (LM Studio…). Une réponse obtenue est gardée
+    en mémoire : les capacités d'un modèle ne changent pas tant qu'il n'est pas retéléchargé.
+    """
+    root = base_url.rstrip("/")
+    root = root[: -len("/v1")] if root.endswith("/v1") else root
+    key = (root, model)
+    if key in _CAPABILITIES:
+        return _CAPABILITIES[key]
+    try:
+        resp = await _client(ca_bundle).post(f"{root}/api/show", json={"model": model}, timeout=httpx.Timeout(3.0))
+        caps = resp.json().get("capabilities") if resp.status_code == 200 else None
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
+    if not isinstance(caps, list):
+        return None  # Ollama trop ancien (avant 0.6) ou autre serveur : inconnu
+    _CAPABILITIES[key] = tuple(str(c) for c in caps)
+    return _CAPABILITIES[key]
+
+
 async def ollama_context_length(base_url: str, model: str, ca_bundle: str = "") -> int | None:
     """Fenêtre réellement ouverte par Ollama pour un modèle chargé (GET /api/ps), ou None si inconnue.
 

@@ -5,6 +5,25 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ## [Non publié]
 
+## [2.12.0] — 2026-11-29
+
+### Ajouté
+
+- Modèles qui voient les images détectés dans Ollama (`POST /api/show`, capacité « vision ») : dès qu'une image
+  est déposée (photo de notes, post-it, page scannée), le premier est choisi d'office dans « Lire les images avec »
+  et marqué « voit les images ». Les modèles qu'Ollama dit sans vision ne sont plus proposés ; un service en ligne
+  reste au choix. Un choix « Ne pas lire les images » est gardé. Sans modèle de vision trouvé, l'écran indique
+  `ollama pull qwen2.5vl:7b` ou `gemma3`. Champ `vision` (true, false ou null) dans `GET /api/v2/models`.
+
+### Modifié
+
+- La consigne de lecture des images couvre l'écriture manuscrite et les post-it (une ligne par note, mot illisible
+  noté [illisible]).
+
+### Corrigé
+
+- Photo prise au téléphone : redressée selon son orientation avant la lecture, au lieu d'arriver couchée au modèle.
+
 ## [2.11.1] — 2026-11-28
 
 ### Sécurité

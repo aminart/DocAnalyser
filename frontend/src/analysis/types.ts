@@ -17,6 +17,8 @@ export interface ModelInfo {
   preferred?: boolean;
   /** Modèle sur ce poste (Ollama, LM Studio…) : bien plus lent qu'un modèle en ligne. */
   local?: boolean;
+  /** Voit les images : true ou false selon Ollama ; null ou absent si on ne peut pas le savoir. */
+  vision?: boolean | null;
 }
 
 export interface UploadedDocument {

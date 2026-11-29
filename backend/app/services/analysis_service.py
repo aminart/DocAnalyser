@@ -36,7 +36,7 @@ from app.services import image_reader, llm_client, store
 from app.services.errors import AnalysisError, InvalidModelOutput, ProviderUnavailable, SettingsProblem
 from app.services.models import (  # noqa: F401 : réexportés, utilisés via analysis_service ailleurs
     APP_ID, ENV_PROVIDERS, STUDIODOCK, ModelSpec, ProviderConf, all_models, connexions_studiodock, fallback_chain, get_model,
-    is_configured, model_options, providers,
+    is_configured, model_options, model_options_with_vision, providers,
 )
 from app.services.normalize import (  # noqa: F401
     QuoteChecker, _match_doc, _s, _str_list, normalize_flow, normalize_journey, normalize_themes,

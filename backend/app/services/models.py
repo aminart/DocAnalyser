@@ -187,6 +187,27 @@ def model_options() -> list[dict[str, Any]]:
     ]
 
 
+async def model_options_with_vision() -> list[dict[str, Any]]:
+    """Modèles, avec « vision » : True ou False si Ollama le dit, None si on ne peut pas le savoir (service en ligne)."""
+    import asyncio
+
+    from app.services import llm_client
+
+    specs = {m.id: m for m in all_models()}
+    options = model_options()
+
+    async def detect(opt: dict[str, Any]) -> None:
+        spec = specs[opt["id"]]
+        opt["vision"] = None
+        if spec.provider.kind == "openai" and spec.provider.local and opt["configured"]:
+            caps = await llm_client.ollama_capabilities(spec.provider.api_base, spec.name, spec.provider.ca_bundle)
+            if caps is not None:
+                opt["vision"] = "vision" in caps
+
+    await asyncio.gather(*(detect(o) for o in options))
+    return options
+
+
 def get_model(model_id: str) -> ModelSpec:
     for m in all_models():
         if m.id == model_id:

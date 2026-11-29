@@ -41,11 +41,13 @@ def images_dir() -> Path:
 
 def _normalize(raw: bytes | None = None, pil_image=None) -> bytes | None:
     """Image réduite en JPEG ; None si illisible ou trop petite pour être utile."""
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     try:
         img = pil_image if pil_image is not None else Image.open(io.BytesIO(raw or b""))
         img.load()
+        if pil_image is None:  # photo de téléphone : redressée selon son orientation (EXIF), sinon elle arrive couchée
+            img = ImageOps.exif_transpose(img)
         if min(img.size) < MIN_SIDE:
             return None
         if img.mode not in ("RGB", "L"):

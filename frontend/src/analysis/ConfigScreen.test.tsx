@@ -153,4 +153,29 @@ describe('ConfigScreen', () => {
       expect(api.createAnalysis).toHaveBeenCalledWith(expect.objectContaining({ vision_model_id: 'OLLAMA:qwen2.5vl' })),
     );
   });
+
+  it('choisit d’office le modèle qu’Ollama dit voir les images, et garde « Ne pas lire »', async () => {
+    localStorage.removeItem('docanalyser:vision-model');
+    api.listModels.mockResolvedValue([
+      { ...model, vision: false },
+      { ...model, id: 'OLLAMA:gemma3', name: 'gemma3', tier: 'fast', vision: true },
+    ]);
+    api.uploadDocument.mockResolvedValue({
+      id: 'i2', name: 'postit.jpg', ext: 'jpg', size_bytes: 10, units: '1 image', pages: 1, warnings: [],
+      images: 1, images_only: true,
+    });
+    const { container, unmount } = render(<ConfigScreen onLaunched={vi.fn()} />);
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['jpg'], 'postit.jpg')] } });
+
+    const select = (await screen.findByLabelText('Lire les images avec')) as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toBe('OLLAMA:gemma3'));
+    expect([...select.options].map((o) => o.value)).toEqual(['', 'OLLAMA:gemma3']); // le modèle sans vision est écarté
+    expect(screen.getByText(/voit les images ».*détectés dans Ollama/)).toBeTruthy();
+
+    fireEvent.change(select, { target: { value: '' } });
+    expect(localStorage.getItem('docanalyser:vision-model')).toBe('');
+    unmount();
+    localStorage.removeItem('docanalyser:vision-model');
+  });
 });
