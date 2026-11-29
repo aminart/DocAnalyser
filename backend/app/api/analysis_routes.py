@@ -42,7 +42,7 @@ def _get(analysis_id: str) -> svc.Analysis:
 
 @router.get("/models")
 async def list_models() -> list[dict]:
-    return svc.model_options()
+    return await svc.model_options_with_vision()
 
 
 @router.post("/documents")

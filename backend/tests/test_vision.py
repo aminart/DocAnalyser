@@ -140,3 +140,46 @@ def test_modele_sans_vision_analyse_sur_le_texte_seul(tmp_path, monkeypatch):
     asyncio.run(vision_service.read_images(a))
     assert [b.location for b in doc.blocks] == ["Page 1"]  # texte intact
     assert "n'a pas pu lire les images" in a.step_notes[0] and "texte seul" in a.step_notes[0]
+
+
+def test_photo_de_telephone_redressee_selon_son_orientation():
+    img = Image.new("RGB", (400, 200), "white")  # enregistrée couchée, avec l'orientation « tourner de 90° »
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    out = io.BytesIO()
+    img.save(out, "JPEG", exif=exif)
+    data = image_reader._normalize(out.getvalue())
+    assert Image.open(io.BytesIO(data)).size == (200, 400)
+
+
+def test_consigne_de_lecture_couvre_les_notes_manuscrites():
+    assert "manuscrit" in vision_service.VISION_PROMPT and "post-it" in vision_service.VISION_PROMPT
+
+
+def test_modeles_ollama_qui_voient_les_images_detectes(monkeypatch):
+    from app.services import models
+
+    asked = []
+
+    def handler(request):
+        if request.url.path != "/api/show":
+            return httpx.Response(404)
+        name = json.loads(request.content)["model"]
+        asked.append(name)
+        caps = {"gemma3": ["completion", "vision"], "qwen3": ["completion", "tools"]}.get(name)
+        return httpx.Response(200, json={"capabilities": caps}) if caps else httpx.Response(404, json={})
+
+    monkeypatch.setattr(llm_client, "_CLIENTS", {"default": httpx.AsyncClient(transport=httpx.MockTransport(handler))})
+    monkeypatch.setattr(llm_client, "_CAPABILITIES", {})
+    local = svc.ProviderConf("OLLAMA", "openai", "Ollama", "", "http://localhost:11434/v1", "", 32_000,
+                             ("gemma3", "qwen3", "inconnu"), local=True)
+    online = svc.ProviderConf("T", "openai", "T", "cle", "https://llm.test/v1", "", 128_000, ("gpt",))
+    specs = [svc.ModelSpec(f"{p.key}:{n}", n, p, "", 3, 3, 3, "balanced") for p in (local, online) for n in p.models]
+    monkeypatch.setattr(models, "all_models", lambda: specs)
+    monkeypatch.setattr(models, "is_configured", lambda spec: True)
+    monkeypatch.setattr(models, "modele_studiodock", lambda: None)
+
+    options = {o["name"]: o["vision"] for o in asyncio.run(models.model_options_with_vision())}
+    assert options == {"gemma3": True, "qwen3": False, "inconnu": None, "gpt": None}  # en ligne : on ne sait pas
+    asyncio.run(models.model_options_with_vision())
+    assert asked.count("gemma3") == 1  # réponse gardée en mémoire

@@ -101,11 +101,12 @@ const TIER_FOR_LEVEL: Record<AnalysisLevel, ModelInfo['tier']> = { synth: 'fast'
 const ACCEPT = '.pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.vtt,.srt,.html,.htm,.mapline,.missionmap,.png,.jpg,.jpeg,.webp';
 const VISION_KEY = 'docanalyser:vision-model';
 
-const readVision = () => {
+/** Choix enregistré ; null : jamais choisi, le premier modèle détecté comme voyant les images est proposé. */
+const readVision = (): string | null => {
   try {
-    return localStorage.getItem(VISION_KEY) ?? '';
+    return localStorage.getItem(VISION_KEY);
   } catch {
-    return '';
+    return null;
   }
 };
 const ACCEPTED_EXTS = new Set(ACCEPT.split(',').map((e) => e.slice(1)));
@@ -194,7 +195,7 @@ export const ConfigScreen: React.FC<{ onLaunched: (analysis: Analysis) => void; 
   const [cite, setCite] = useState(true);
   // Gros documents : synthèse courte par défaut (détail en annexe) ; true = tout rédiger, comme avant la 2.9.0
   const [fullLength, setFullLength] = useState(false);
-  const [visionId, setVisionId] = useState<string>(readVision);
+  const [visionId, setVisionId] = useState<string | null>(readVision);
   const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -307,7 +308,15 @@ export const ConfigScreen: React.FC<{ onLaunched: (analysis: Analysis) => void; 
   // Images des documents : lues seulement si un modèle qui voit les images est choisi (facultatif).
   const imageCount = ready.reduce((n, f) => n + (f.doc?.images ?? 0), 0);
   const imagesOnly = ready.filter((f) => f.doc?.images_only).map((f) => f.name);
-  const vision = imageCount > 0 ? configured.find((m) => m.id === visionId) : undefined;
+  // Ollama dit quels modèles voient les images (vision true/false) ; un service en ligne ne le dit pas (null).
+  const visionModels = [...configured.filter((m) => m.vision === true), ...configured.filter((m) => m.vision == null)];
+  const detectedVision = configured.find((m) => m.vision === true);
+  const vision =
+    imageCount > 0
+      ? visionId === null
+        ? detectedVision
+        : visionModels.find((m) => m.id === visionId)
+      : undefined;
   const pickVision = (id: string) => {
     setVisionId(id);
     try {
@@ -664,15 +673,25 @@ export const ConfigScreen: React.FC<{ onLaunched: (analysis: Analysis) => void; 
                   className="min-h-11 max-w-[420px] rounded-lg border border-line-strong bg-surface px-3 text-sm text-ink"
                 >
                   <option value="">Ne pas lire les images</option>
-                  {configured.map((m) => (
+                  {visionModels.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.name} · {m.provider_label}
+                      {m.vision ? ' · voit les images' : ''}
                     </option>
                   ))}
                 </select>
-                <span className="text-[13px] text-ink-muted">
-                  Le modèle doit voir les images (par exemple Qwen 2.5 VL ou Gemma 3 avec Ollama, GPT-4o, Gemini, Claude).
-                </span>
+                {detectedVision ? (
+                  <span className="text-[13px] text-ink-muted">
+                    Les modèles marqués « voit les images » ont été détectés dans Ollama. Pour un service en ligne,
+                    choisissez un modèle qui voit les images (GPT-4o, Gemini, Claude…).
+                  </span>
+                ) : (
+                  <span className="text-[13px] text-ink-muted">
+                    Aucun modèle qui voit les images n’a été trouvé dans Ollama. Installez-en un, par exemple avec{' '}
+                    <code>ollama pull qwen2.5vl:7b</code> ou <code>ollama pull gemma3</code>, ou choisissez un modèle en
+                    ligne qui voit les images (GPT-4o, Gemini, Claude).
+                  </span>
+                )}
               </div>
             )}
             {hiddenCount > 0 && (
