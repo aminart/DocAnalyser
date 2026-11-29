@@ -9,6 +9,7 @@ import {
   QuoteNotice,
   ReportBanner,
   ReportTabs,
+  SourceRef,
   docCountLabel,
   modelLabel,
 } from "./ui";
@@ -33,7 +34,10 @@ export const JourneyReport: React.FC<{
   result: JourneyResult;
   onNewAnalysis: () => void;
   tabs?: ReportTabs;
-}> = ({ analysis, result, onNewAnalysis, tabs }) => {
+  /** Rendu figé pour l'export « Page web » (schéma du flux déjà dessiné, sans les commandes de l'application). */
+  exported?: boolean;
+  flowSvg?: string | null;
+}> = ({ analysis, result, onNewAnalysis, tabs, exported = false, flowSvg }) => {
   const [source, setSource] = useState<SourceRequest | null>(null);
   const n = result.phases.length;
   const phases = result.phases.map((p, i) => ({
@@ -61,6 +65,7 @@ export const JourneyReport: React.FC<{
         analysis={analysis}
         onNewAnalysis={onNewAnalysis}
         tabs={tabs}
+        exported={exported}
         chips={[
           analysis.mode_label,
           analysis.level_label,
@@ -289,7 +294,7 @@ export const JourneyReport: React.FC<{
                 Reconstitué à partir des documents
               </span>
             </div>
-            <FlowDiagram graph={result.flow} />
+            <FlowDiagram graph={result.flow} exported={exported} svg={flowSvg} />
           </section>
         )}
 
@@ -329,7 +334,7 @@ export const JourneyReport: React.FC<{
                       </span>
                     )}
                     {pr.quote && <QuoteNotice check={pr.quote_check} />}
-                    {pr.quote && (
+                    {pr.quote && !exported && (
                       <button
                         type="button"
                         onClick={() =>
@@ -387,8 +392,8 @@ export const JourneyReport: React.FC<{
                 >
                   <span className="flex-[999_1_420px]">{e.text}</span>
                   {e.document && (
-                    <button
-                      type="button"
+                    <SourceRef
+                      exported={exported}
                       onClick={() =>
                         setSource({
                           document: e.document,
@@ -399,7 +404,7 @@ export const JourneyReport: React.FC<{
                       className="border-none bg-transparent p-0 text-xs text-accent underline-offset-2 hover:underline"
                     >
                       {e.document} {e.location}
-                    </button>
+                    </SourceRef>
                   )}
                 </li>
               ))}
@@ -409,11 +414,13 @@ export const JourneyReport: React.FC<{
 
         <Disclaimer />
       </main>
-      <SourcePanel
-        analysisId={analysis.id}
-        request={source}
-        onClose={() => setSource(null)}
-      />
+      {!exported && (
+        <SourcePanel
+          analysisId={analysis.id}
+          request={source}
+          onClose={() => setSource(null)}
+        />
+      )}
     </>
   );
 };

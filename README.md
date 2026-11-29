@@ -6,7 +6,7 @@ Quatre modes d'analyse : **Synthèse globale**, **Synthèse de transcription**, 
 
 Interface : design system commun **Night Navy** (le même que SpecGen et Audit ergonomique, paquet `night-navy` du dépôt [Design-system-](https://github.com/aminart/Design-system-)), en mode clair ou sombre : le bouton en haut à droite bascule, sinon le thème suit celui du système.
 
-Écrans : Configuration → Analyse en cours (progression et thèmes en direct) → Synthèse par thèmes, ou carte du parcours pour le mode Flux. Les synthèses s'exportent en Markdown, Word ou PDF. L'onglet **Questions** permet ensuite d'interroger les documents analysés, avec des réponses sourcées.
+Écrans : Configuration → Analyse en cours (progression et thèmes en direct) → Synthèse par thèmes, ou carte du parcours pour le mode Flux. Les synthèses s'exportent en Markdown, Word, PDF ou page web (.html, identique à la synthèse affichée, sommaire compris). L'onglet **Questions** permet ensuite d'interroger les documents analysés, avec des réponses sourcées.
 
 ## 1. Démarrage
 
@@ -238,7 +238,7 @@ La CI GitHub lance les trois : tests backend, tests de l'interface, tests de bou
 - `POST /api/v2/analyses/{id}/cancel` : annulation
 - `DELETE /api/v2/analyses/{id}` : suppression (avec les documents qui ne servent plus)
 - `GET /api/v2/analyses/{id}/source?document=&location=&text=` : passage d'origine d'une source, lignes concernées surlignées
-- `GET /api/v2/analyses/{id}/export?format=md|docx|pdf`
+- `GET /api/v2/analyses/{id}/export?format=md|docx|pdf|html` (la page web du bouton Exporter est produite par l'interface ; ce rendu serveur sert quand le texte exporté a été modifié)
 - `POST /api/v2/analyses/{id}/questions` puis `GET /api/v2/analyses/{id}/questions` : question sur les documents, réponse rédigée au fil de l'eau ; `DELETE` pour effacer les questions
 - `POST /api/v2/analyses/{id}/themes/{n}/deepen` : approfondit le thème n (à partir de 0), suivi par `deepening` dans `GET /api/v2/analyses/{id}` ; `POST …/themes/{n}/undo` revient à la version précédente ; `DELETE /api/v2/analyses/{id}/deepening` efface un échec
 

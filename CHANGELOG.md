@@ -5,6 +5,18 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ## [Non publié]
 
+## [2.13.0] — 2026-11-29
+
+### Modifié
+
+- Export « Page web (.html) » identique à la synthèse affichée à la fin de l'analyse : même bandeau, sommaire
+  (avec liens vers chaque thème), sources, carte « En bref », carte des thèmes, sections et pistes d'action ; pour
+  le mode Parcours, carte du parcours et schéma du flux déjà dessiné. La page est produite par les mêmes composants
+  que l'écran, avec la feuille de style de l'application intégrée : un seul fichier, lisible sans l'application,
+  clair ou sombre selon le système. Les commandes (Approfondir, Exporter, onglets…) n'y figurent pas, les repères de
+  source restent affichés. « Avec l'annexe détaillée » décoché : le « Détail » des éléments extraits est retiré.
+  Si le texte exporté a été modifié à la main, la page web reprend ce texte, comme Word et PDF (rendu précédent).
+
 ## [2.12.0] — 2026-11-29
 
 ### Ajouté
