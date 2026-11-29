@@ -285,7 +285,20 @@ export const ThemeToggle: React.FC = () => {
 const formatDate = (iso: string) =>
   new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 
-const ExportMenu: React.FC<{ analysisId: string; hasAnnex?: boolean }> = ({ analysisId, hasAnnex = false }) => {
+/**
+ * Page web : la même vue que la synthèse à l'écran (sommaire, sections, mise en page), produite dans le navigateur.
+ * Texte exporté modifié à la main : la page reprend ce texte (rendu simple du serveur), comme Word et PDF.
+ */
+const downloadHtml = (analysis: Analysis, annex: boolean, fallback: string) => (e: React.MouseEvent) => {
+  if (analysis.markdown_edited || !analysis.result) return;
+  e.preventDefault();
+  import('./htmlExport')
+    .then((m) => m.downloadReportHtml(analysis, annex))
+    .catch(() => window.location.assign(fallback));
+};
+
+const ExportMenu: React.FC<{ analysis: Analysis; hasAnnex?: boolean }> = ({ analysis, hasAnnex = false }) => {
+  const analysisId = analysis.id;
   const [open, setOpen] = useState(false);
   // Synthèse courte d'un gros document : l'annexe détaillée (tous les éléments extraits) est facultative.
   const [annex, setAnnex] = useState(false);
@@ -334,7 +347,10 @@ const ExportMenu: React.FC<{ analysisId: string; hasAnnex?: boolean }> = ({ anal
               key={fmt}
               role="menuitem"
               href={analysisApi.exportUrl(analysisId, fmt, !hasAnnex || annex)}
-              onClick={() => setOpen(false)}
+              onClick={(e) => {
+                if (fmt === 'html') downloadHtml(analysis, !hasAnnex || annex, analysisApi.exportUrl(analysisId, fmt, !hasAnnex || annex))(e);
+                setOpen(false);
+              }}
               className="rounded-lg px-3 py-2 text-sm text-ink no-underline hover:bg-bg"
             >
               {label}
@@ -352,6 +368,22 @@ const ExportMenu: React.FC<{ analysisId: string; hasAnnex?: boolean }> = ({ anal
   );
 };
 
+/** Renvoi vers un passage d'origine : bouton dans l'application, simple étiquette dans la page web exportée. */
+export const SourceRef: React.FC<{
+  exported?: boolean;
+  onClick: () => void;
+  title?: string;
+  className: string;
+  children: React.ReactNode;
+}> = ({ exported, onClick, title, className, children }) =>
+  exported ? (
+    <span className={className}>{children}</span>
+  ) : (
+    <button type="button" onClick={onClick} title={title} className={className}>
+      {children}
+    </button>
+  );
+
 export type ReportTab = 'report' | 'questions' | 'text';
 
 /** Onglets de l'écran de résultat : la synthèse, et les questions posées sur les documents. */
@@ -367,7 +399,9 @@ export const ReportBanner: React.FC<{
   showCopy?: boolean;
   chips: string[];
   tabs?: ReportTabs;
-}> = ({ analysis, onNewAnalysis, showCopy, chips, tabs }) => {
+  /** Page web exportée : titre, date et repères seulement, sans boutons ni onglets. */
+  exported?: boolean;
+}> = ({ analysis, onNewAnalysis, showCopy, chips, tabs, exported = false }) => {
   const [copied, setCopied] = useState(false);
 
   const copy = async () => {
@@ -386,14 +420,20 @@ export const ReportBanner: React.FC<{
         <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
           <div className="flex min-w-0 flex-[999_1_480px] flex-col gap-1.5">
             <span className="text-[13px] text-ink-muted">
-              <a href="#/historique" className="text-ink-muted underline-offset-2 hover:text-accent-ink hover:underline">
-                Historique
-              </a>{' '}
-              / {formatDate(analysis.created_at)}
+              {exported ? (
+                `DocAnalyser · ${formatDate(analysis.created_at)}`
+              ) : (
+                <>
+                  <a href="#/historique" className="text-ink-muted underline-offset-2 hover:text-accent-ink hover:underline">
+                    Historique
+                  </a>{' '}
+                  / {formatDate(analysis.created_at)}
+                </>
+              )}
             </span>
             <h1 className="m-0 text-[32px] font-bold leading-[1.15] tracking-[-0.02em]">{analysis.title}</h1>
           </div>
-          <div className="flex flex-wrap gap-2">
+          {!exported && <div className="flex flex-wrap gap-2">
             {showCopy && (
               <button
                 type="button"
@@ -405,7 +445,7 @@ export const ReportBanner: React.FC<{
               </button>
             )}
             <ExportMenu
-              analysisId={analysis.id}
+              analysis={analysis}
               hasAnnex={analysis.result?.kind === 'themes' && analysis.result.themes.some((t) => t.details?.length)}
             />
             <button
@@ -415,7 +455,7 @@ export const ReportBanner: React.FC<{
             >
               Nouvelle analyse
             </button>
-          </div>
+          </div>}
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <div className="flex flex-wrap gap-2">
@@ -431,7 +471,7 @@ export const ReportBanner: React.FC<{
             ))}
           </div>
         </div>
-        {tabs && (
+        {tabs && !exported && (
           <div role="tablist" aria-label="Affichage" className="-mb-[22px] flex gap-1">
             {(
               [

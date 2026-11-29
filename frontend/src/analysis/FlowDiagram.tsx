@@ -41,15 +41,33 @@ const loadMermaid = () => {
   return mermaidPromise;
 };
 
-export const FlowDiagram: React.FC<{ graph: FlowGraph }> = ({ graph }) => {
+/** Schéma dessiné hors de l'écran, pour l'export « Page web » ; null si Mermaid n'a pas pu le dessiner. */
+export const renderFlowSvg = async (graph: FlowGraph): Promise<string | null> => {
+  try {
+    const mermaid = await loadMermaid();
+    return (await mermaid.render(`flow-export-${Date.now()}`, graph.mermaid)).svg;
+  } catch {
+    return null;
+  }
+};
+
+export const FlowDiagram: React.FC<{
+  graph: FlowGraph;
+  /** Export « Page web » : schéma déjà dessiné (svg), sans les boutons d'orientation et de zoom. */
+  exported?: boolean;
+  svg?: string | null;
+}> = ({ graph, exported = false, svg: given = null }) => {
   const initial: Direction = graph.mermaid.startsWith('flowchart TB') ? 'TB' : 'LR';
   const [direction, setDirection] = useState<Direction>(initial);
   const [zoom, setZoom] = useState(1);
-  const [svg, setSvg] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [drawn, setSvg] = useState<string | null>(null);
+  const [failedDraw, setFailed] = useState(false);
+  const svg = exported ? given : drawn;
+  const failed = exported ? !given : failedDraw;
   const renderId = `flow-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
 
   useEffect(() => {
+    if (exported) return;
     let cancelled = false;
     setFailed(false);
     const source = graph.mermaid.replace(/^flowchart (LR|TB)/, `flowchart ${direction}`);
@@ -60,7 +78,7 @@ export const FlowDiagram: React.FC<{ graph: FlowGraph }> = ({ graph }) => {
     return () => {
       cancelled = true;
     };
-  }, [graph.mermaid, direction, renderId]);
+  }, [graph.mermaid, direction, renderId, exported]);
 
   const labels = Object.fromEntries(graph.nodes.map((n) => [n.id, n.label]));
   const btn = (on: boolean) =>
@@ -71,6 +89,7 @@ export const FlowDiagram: React.FC<{ graph: FlowGraph }> = ({ graph }) => {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
+        {!exported && <>
         <div role="group" aria-label="Orientation du schéma" className="flex gap-0.5 rounded-lg bg-surface-3 p-[3px]">
           <button type="button" aria-pressed={direction === 'LR'} onClick={() => setDirection('LR')} className={btn(direction === 'LR')}>
             Horizontal
@@ -90,6 +109,7 @@ export const FlowDiagram: React.FC<{ graph: FlowGraph }> = ({ graph }) => {
             +
           </button>
         </div>
+        </>}
         <span className="text-[13px] text-ink-muted">
           {graph.nodes.length} étapes · {graph.edges.length} liens
         </span>

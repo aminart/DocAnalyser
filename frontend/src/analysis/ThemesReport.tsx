@@ -14,6 +14,7 @@ import {
   modelLabel,
   CoverageNote,
   QuoteNotice,
+  SourceRef,
   shortDocName,
   themeColor,
 } from './ui';
@@ -128,7 +129,11 @@ export const ThemesReport: React.FC<{
   tabs?: ReportTabs;
   /** Analyse mise à jour (thème approfondi) ; sans lui, le bouton « Approfondir ce thème » est masqué. */
   onUpdate?: (a: Analysis) => void;
-}> = ({ analysis, result, onNewAnalysis, tabs, onUpdate }) => {
+  /** Rendu figé pour l'export « Page web » : mêmes sections et même mise en page, sans les commandes de l'application. */
+  exported?: boolean;
+  /** Avec le « Détail » des éléments extraits sous chaque thème (désactivable à l'export des synthèses courtes). */
+  annex?: boolean;
+}> = ({ analysis, result, onNewAnalysis, tabs, onUpdate, exported = false, annex = true }) => {
   const [closed, setClosed] = useState<number[]>([]);
   const [source, setSource] = useState<SourceRequest | null>(null);
   const deepening = analysis.deepening?.status === 'running';
@@ -177,6 +182,7 @@ export const ThemesReport: React.FC<{
         analysis={analysis}
         onNewAnalysis={onNewAnalysis}
         tabs={tabs}
+        exported={exported}
         showCopy
         chips={[analysis.mode_label, analysis.level_label, docCountLabel(nDocs), modelLabel(analysis)]}
       />
@@ -322,7 +328,7 @@ export const ThemesReport: React.FC<{
                     {t.deepened && ' · approfondi'}
                   </span>
                 </div>
-                <button
+                {!exported && <button
                   type="button"
                   onClick={() => setClosed(t.open ? [...closed, i] : closed.filter((x) => x !== i))}
                   aria-expanded={t.open}
@@ -333,7 +339,7 @@ export const ThemesReport: React.FC<{
                     size={18}
                     style={{ transform: `rotate(${t.open ? 180 : 0}deg)`, transition: 'transform 0.2s' }}
                   />
-                </button>
+                </button>}
               </div>
 
               {t.open && (
@@ -353,9 +359,9 @@ export const ThemesReport: React.FC<{
                           {showSources && p.sources.length > 0 && (
                             <span className="flex flex-wrap gap-1.5">
                               {p.sources.map((s, j) => (
-                                <button
+                                <SourceRef
                                   key={j}
-                                  type="button"
+                                  exported={exported}
                                   onClick={() =>
                                     setSource({ document: s.document, location: s.location, text: `${p.lead} ${p.body}`.trim() })
                                   }
@@ -372,7 +378,7 @@ export const ThemesReport: React.FC<{
                                 >
                                   <Icons.file size={12} />
                                   {[shortDocName(s.document), s.location].filter(Boolean).join(' ')}
-                                </button>
+                                </SourceRef>
                               ))}
                             </span>
                           )}
@@ -397,13 +403,13 @@ export const ThemesReport: React.FC<{
                         </figcaption>
                       )}
                       <QuoteNotice check={t.quote_check} />
-                      <button
+                      {!exported && <button
                         type="button"
                         onClick={() => setSource({ document: '', location: '', text: t.quote })}
                         className="w-fit border-none bg-transparent p-0 text-[13px] font-semibold text-accent underline-offset-2 hover:underline"
                       >
                         Voir dans le document
-                      </button>
+                      </button>}
                     </figure>
                   )}
 
@@ -417,7 +423,7 @@ export const ThemesReport: React.FC<{
                     </div>
                   )}
 
-                  {t.details && t.details.length > 0 && (
+                  {annex && t.details && t.details.length > 0 && (
                     <details className="group rounded-xl border border-line px-[18px] py-3">
                       <summary className="cursor-pointer text-sm font-semibold text-ink-muted marker:text-ink-subtle">
                         Détail : {t.details.length} élément{t.details.length > 1 ? 's' : ''} extrait
@@ -428,13 +434,13 @@ export const ThemesReport: React.FC<{
                           <li key={k} className="text-[15px] leading-[1.5] text-ink-body">
                             {d.text}
                             {d.document && (
-                              <button
-                                type="button"
+                              <SourceRef
+                                exported={exported}
                                 onClick={() => setSource({ document: d.document, location: d.location, text: d.text })}
                                 className="ml-2 border-none bg-transparent p-0 text-xs text-ink-muted underline-offset-2 hover:text-accent-ink hover:underline"
                               >
                                 {[shortDocName(d.document), d.location].filter(Boolean).join(' ')}
-                              </button>
+                              </SourceRef>
                             )}
                           </li>
                         ))}
@@ -442,7 +448,7 @@ export const ThemesReport: React.FC<{
                     </details>
                   )}
 
-                  {onUpdate && <DeepenBar analysis={analysis} theme={result.themes[i]} index={i} onUpdate={onUpdate} />}
+                  {onUpdate && !exported && <DeepenBar analysis={analysis} theme={result.themes[i]} index={i} onUpdate={onUpdate} />}
                 </div>
               )}
             </section>
@@ -486,7 +492,7 @@ export const ThemesReport: React.FC<{
           <Disclaimer />
         </main>
       </div>
-      <SourcePanel analysisId={analysis.id} request={source} onClose={() => setSource(null)} />
+      {!exported && <SourcePanel analysisId={analysis.id} request={source} onClose={() => setSource(null)} />}
     </>
   );
 };

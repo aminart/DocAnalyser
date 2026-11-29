@@ -32,4 +32,30 @@ analysis = svc.Analysis(
 )
 svc.ANALYSES[analysis.id] = analysis
 store.save_analysis(analysis)
+
+# Parcours : carte des étapes et schéma du flux (export « Page web »)
+journey = svc.Analysis(
+    id="e2e-parcours", mode="flow", level="detail", model_id="CUSTOM_LLM:fake-model", language="fr", cite=True,
+    documents=[doc], created_at=datetime.now(timezone.utc), status="done", title="Parcours d'ouverture",
+    markdown="# Parcours d'ouverture",
+    result={
+        "kind": "journey", "title": "Parcours d'ouverture", "brief": "Trois étapes, une sortie.",
+        "phases": [
+            {"name": "Simulateur", "mood": "curieux", "sentiment": 1, "does": "Compare les offres.", "touchpoints": ["Site"],
+             "frictions": [], "opportunities": []},
+            {"name": "Justificatifs", "mood": "agacé", "sentiment": -1, "does": "Envoie ses pièces.", "touchpoints": ["Appli"],
+             "frictions": ["Photo refusée"], "opportunities": ["Contrôle immédiat"]},
+        ],
+        "flow": {
+            "nodes": [{"id": "A", "label": "Simulateur", "type": "entry", "friction": False},
+                      {"id": "B", "label": "Justificatifs", "type": "step", "friction": True},
+                      {"id": "C", "label": "Abandon", "type": "exit", "friction": False}],
+            "edges": [{"from": "A", "to": "B", "label": "", "kind": "main"}, {"from": "B", "to": "C", "label": "refus", "kind": "exit"}],
+            "mermaid": "flowchart LR\n  A([Simulateur]) --> B[Justificatifs]\n  B -. refus .-> C[Abandon]",
+        },
+        "priorities": [], "extra": [], "sources": [{"document": "parcours.txt", "citations": 0}],
+    },
+)
+svc.ANALYSES[journey.id] = journey
+store.save_analysis(journey)
 print("Historique de test prêt")
