@@ -17,6 +17,9 @@ THEME = json.dumps({"theme": {
     ],
     "quote": "Le conseiller m'a envoyé un lien, j'ai cru que je devais tout refaire depuis le début.",
     "quote_by": "Participante 2", "nuance": ""}}, ensure_ascii=False)
+# Réponse à la préparation de la présentation PowerPoint : un thème condensé en puces « format diapo ».
+SLIDE = json.dumps({"bullets": ["Simulateur : premier canal d'arrivée", "Sept participants concernés"],
+                    "notes": "La plupart des participants arrivent par le simulateur."}, ensure_ascii=False)
 class H(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
     def do_GET(self):
@@ -29,7 +32,7 @@ class H(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Type","application/json"); self.end_headers()
             self.wfile.write(json.dumps(out).encode()); return
         system = body["messages"][0]["content"]
-        text = THEME if "Approfondis un seul thème" in system else ANSWER
+        text = THEME if "Approfondis un seul thème" in system else SLIDE if "format diapo" in system else ANSWER
         self.send_response(200); self.send_header("Content-Type","text/event-stream"); self.end_headers()
         for i in range(0, len(text), 12):
             ev = {"choices":[{"delta":{"content":text[i:i+12]},"finish_reason":None}]}

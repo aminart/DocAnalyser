@@ -6,7 +6,7 @@ Quatre modes d'analyse : **Synthèse globale**, **Synthèse de transcription**, 
 
 Interface : design system commun **Night Navy** (le même que SpecGen et Audit ergonomique, paquet `night-navy` du dépôt [Design-system-](https://github.com/aminart/Design-system-)), en mode clair ou sombre : le bouton en haut à droite bascule, sinon le thème suit celui du système.
 
-Écrans : Configuration → Analyse en cours (progression et thèmes en direct) → Synthèse par thèmes, ou carte du parcours pour le mode Flux. Les synthèses s'exportent en Markdown, Word, PDF ou page web (.html, identique à la synthèse affichée, sommaire compris). L'onglet **Questions** permet ensuite d'interroger les documents analysés, avec des réponses sourcées.
+Écrans : Configuration → Analyse en cours (progression et thèmes en direct) → Synthèse par thèmes, ou carte du parcours pour le mode Flux. Les synthèses s'exportent en Markdown, Word, PDF, page web (.html, identique à la synthèse affichée, sommaire compris) ou présentation PowerPoint (.pptx, modifiable, chaque thème condensé en puces par le modèle avec les notes de l'orateur). L'onglet **Questions** permet ensuite d'interroger les documents analysés, avec des réponses sourcées.
 
 ## 1. Démarrage
 
@@ -127,7 +127,7 @@ En cas de quota dépassé ou de surcharge, l'analyse bascule automatiquement sur
 
 **Images (pages scannées, schémas, photos)** : à l'import, DocAnalyser met de côté les pages scannées des PDF, les images insérées dans les PDF, Word et PowerPoint, et les fichiers image (PNG, JPG, WEBP). Elles ne sont lues que si vous choisissez, au lancement, un modèle qui voit les images (« Lire les images avec » : par exemple Qwen 2.5 VL ou Gemma 3 avec Ollama, GPT-4o, Gemini, Claude). Chaque image est alors transcrite ou décrite, et analysée avec le texte à son repère d'origine (« Page 12 »). Sans ce choix, seul le texte est analysé, comme avant.
 
-**Corriger la synthèse avant export** : l'onglet « Texte exporté » d'une synthèse permet de modifier son texte (format Markdown) ; les exports Markdown, Word et PDF reprennent ce texte. La synthèse affichée à l'écran ne change pas.
+**Corriger la synthèse avant export** : l'onglet « Texte exporté » d'une synthèse permet de modifier son texte (format Markdown) ; les exports Markdown, Word et PDF reprennent ce texte. La synthèse affichée à l'écran ne change pas, ni la présentation PowerPoint, tirée de la synthèse affichée (elle se modifie directement dans PowerPoint).
 
 **Taille des fichiers** : un fichier importé est limité à 50 Mo ; `MAX_UPLOAD_MB` relève ou abaisse cette limite. Les anciens formats Office (`.doc`, `.xls`, `.ppt`) ne sont pas lus : enregistrez-les d'abord en `.docx`, `.xlsx` ou `.pptx`.
 
@@ -238,7 +238,8 @@ La CI GitHub lance les trois : tests backend, tests de l'interface, tests de bou
 - `POST /api/v2/analyses/{id}/cancel` : annulation
 - `DELETE /api/v2/analyses/{id}` : suppression (avec les documents qui ne servent plus)
 - `GET /api/v2/analyses/{id}/source?document=&location=&text=` : passage d'origine d'une source, lignes concernées surlignées
-- `GET /api/v2/analyses/{id}/export?format=md|docx|pdf|html` (la page web du bouton Exporter est produite par l'interface ; ce rendu serveur sert quand le texte exporté a été modifié)
+- `GET /api/v2/analyses/{id}/export?format=md|docx|pdf|html|pptx` (la page web du bouton Exporter est produite par l'interface ; ce rendu serveur sert quand le texte exporté a été modifié)
+- `POST /api/v2/analyses/{id}/slides` : le modèle condense chaque thème en puces et notes de l'orateur pour l'export PowerPoint (état dans `slides` de l'analyse ; sans cette étape, le .pptx reprend la synthèse telle quelle)
 - `POST /api/v2/analyses/{id}/questions` puis `GET /api/v2/analyses/{id}/questions` : question sur les documents, réponse rédigée au fil de l'eau ; `DELETE` pour effacer les questions
 - `POST /api/v2/analyses/{id}/themes/{n}/deepen` : approfondit le thème n (à partir de 0), suivi par `deepening` dans `GET /api/v2/analyses/{id}` ; `POST …/themes/{n}/undo` revient à la version précédente ; `DELETE /api/v2/analyses/{id}/deepening` efface un échec
 

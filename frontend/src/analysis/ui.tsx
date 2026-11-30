@@ -297,9 +297,102 @@ const downloadHtml = (analysis: Analysis, annex: boolean, fallback: string) => (
     .catch(() => window.location.assign(fallback));
 };
 
+const Spinner: React.FC = () => (
+  <svg className="ad-spin shrink-0" width={18} height={18} viewBox="0 0 64 64" aria-hidden="true">
+    <circle cx="32" cy="32" r="26" fill="none" stroke="var(--nn-line)" strokeWidth={8} />
+    <path d="M32 6a26 26 0 0 1 26 26" fill="none" stroke="var(--nn-primary)" strokeWidth={8} strokeLinecap="round" />
+  </svg>
+);
+
+type SlidesProgress = { phase: 'running'; done: number; total: number } | { phase: 'failed'; error: string } | null;
+
+/**
+ * PowerPoint : le modèle condense d'abord chaque thème en puces et notes de l'orateur (une fois par synthèse,
+ * quelques minutes avec un modèle installé sur ce poste), puis la présentation se télécharge d'elle-même.
+ */
+const useSlides = (analysisId: string) => {
+  const [progress, setProgress] = useState<SlidesProgress>(null);
+  const timer = useRef<number>();
+  const url = () => analysisApi.exportUrl(analysisId, 'pptx'); // à la demande : menu fermé, rien à calculer
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const fail = (error: string) => setProgress({ phase: 'failed', error });
+  const follow = (a: Analysis) => {
+    const s = a.slides;
+    if (s?.ready) {
+      setProgress(null);
+      window.location.assign(url());
+    } else if (s?.status === 'running') {
+      setProgress({ phase: 'running', done: s.done, total: s.total });
+      timer.current = window.setTimeout(
+        () => analysisApi.getAnalysis(analysisId).then(follow).catch((e: Error) => fail(e.message)),
+        1500,
+      );
+    } else {
+      fail(s?.error || 'La préparation de la présentation a échoué.');
+    }
+  };
+  const start = () => {
+    window.clearTimeout(timer.current);
+    setProgress({ phase: 'running', done: 0, total: 0 });
+    analysisApi.prepareSlides(analysisId).then(follow).catch((e: Error) => fail(e.message));
+  };
+  const stop = () => {
+    window.clearTimeout(timer.current);
+    setProgress(null);
+  };
+  return { progress, start, stop, url };
+};
+
+const SlidesStatus: React.FC<{ slides: ReturnType<typeof useSlides> }> = ({ slides }) => {
+  const { progress, stop, url } = slides;
+  if (!progress) return null;
+  const plain = (
+    <a href={url()} onClick={stop} className="font-semibold text-accent-ink underline-offset-2 hover:underline">
+      Télécharger sans condensation
+    </a>
+  );
+  return (
+    <div
+      role={progress.phase === 'failed' ? 'alert' : 'status'}
+      className="absolute right-0 top-[calc(100%+6px)] z-10 flex w-[340px] flex-col gap-2 rounded-xl border border-line bg-surface p-3.5 text-sm text-ink-body shadow-lg"
+    >
+      {progress.phase === 'running' ? (
+        <>
+          <span className="flex items-start gap-2.5">
+            <Spinner />
+            <span>
+              Préparation de la présentation : le modèle résume chaque thème en quelques puces et rédige les notes de
+              l'orateur{progress.total ? ` (${progress.done}/${progress.total})` : ''}. Elle se téléchargera ensuite.
+            </span>
+          </span>
+          <span className="flex flex-wrap gap-x-4 gap-y-1 pl-[28px] text-[13px]">
+            {plain}
+            <button type="button" onClick={stop} className="text-ink-muted underline-offset-2 hover:underline">
+              Masquer
+            </button>
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="text-danger-text">La présentation n'a pas pu être condensée : {progress.error}</span>
+          <span className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
+            {plain}
+            <button type="button" onClick={stop} className="text-ink-muted underline-offset-2 hover:underline">
+              Fermer
+            </button>
+          </span>
+        </>
+      )}
+    </div>
+  );
+};
+
 const ExportMenu: React.FC<{ analysis: Analysis; hasAnnex?: boolean }> = ({ analysis, hasAnnex = false }) => {
   const analysisId = analysis.id;
   const [open, setOpen] = useState(false);
+  const slides = useSlides(analysisId);
   // Synthèse courte d'un gros document : l'annexe détaillée (tous les éléments extraits) est facultative.
   const [annex, setAnnex] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -324,7 +417,10 @@ const ExportMenu: React.FC<{ analysis: Analysis; hasAnnex?: boolean }> = ({ anal
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          setOpen((o) => !o);
+          if (slides.progress?.phase === 'failed') slides.stop();
+        }}
         className="inline-flex min-h-11 items-center gap-2 rounded-[10px] border border-line-strong bg-surface px-4 font-semibold text-ink hover:bg-bg"
       >
         <Icons.download size={17} />
@@ -340,6 +436,7 @@ const ExportMenu: React.FC<{ analysis: Analysis; hasAnnex?: boolean }> = ({ anal
               ['docx', 'Word (.docx)'],
               ['pdf', 'PDF (.pdf)'],
               ['html', 'Page web (.html)'],
+              ['pptx', 'PowerPoint (.pptx)'],
               ['md', 'Markdown (.md)'],
             ] as const
           ).map(([fmt, label]) => (
@@ -349,6 +446,10 @@ const ExportMenu: React.FC<{ analysis: Analysis; hasAnnex?: boolean }> = ({ anal
               href={analysisApi.exportUrl(analysisId, fmt, !hasAnnex || annex)}
               onClick={(e) => {
                 if (fmt === 'html') downloadHtml(analysis, !hasAnnex || annex, analysisApi.exportUrl(analysisId, fmt, !hasAnnex || annex))(e);
+                if (fmt === 'pptx') {
+                  e.preventDefault();
+                  slides.start();
+                }
                 setOpen(false);
               }}
               className="rounded-lg px-3 py-2 text-sm text-ink no-underline hover:bg-bg"
@@ -364,6 +465,7 @@ const ExportMenu: React.FC<{ analysis: Analysis; hasAnnex?: boolean }> = ({ anal
           )}
         </div>
       )}
+      {!open && <SlidesStatus slides={slides} />}
     </div>
   );
 };

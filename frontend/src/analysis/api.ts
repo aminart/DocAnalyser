@@ -102,7 +102,10 @@ export const analysisApi = {
     if (!res || !res.ok) throw new Error('Impossible d’effacer les questions.');
   },
 
-  exportUrl: (id: string, format: 'md' | 'docx' | 'pdf' | 'html', annex = true) =>
+  /** Présentation PowerPoint : le modèle condense chaque thème en puces et notes de l'orateur (une fois par synthèse). */
+  prepareSlides: (id: string) => request<Analysis>(`/analyses/${id}/slides`, { method: 'POST' }),
+
+  exportUrl: (id: string, format: 'md' | 'docx' | 'pdf' | 'html' | 'pptx', annex = true) =>
     `${API_BASE}/analyses/${id}/export?format=${format}${annex ? '' : '&annex=false'}`,
 };
 
