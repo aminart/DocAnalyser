@@ -5,6 +5,23 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ## [Non publié]
 
+## [2.14.0] — 2026-11-30
+
+### Ajouté
+
+- Export « PowerPoint (.pptx) » dans le menu Exporter : une présentation 16:9 entièrement modifiable (PowerPoint,
+  Keynote, Google Slides), faite de vraies diapos « Titre et contenu » : titre de l'étude, sommaire, « En bref », une
+  diapo par thème (puces, verbatim d'origine dans un encadré, nuance), pistes d'action, documents analysés. Mêmes
+  couleurs de thèmes que l'application. Mode Parcours : une diapo par étape (frictions, opportunités, points de
+  contact) et une par friction prioritaire.
+- Condensation par le modèle : avant le premier téléchargement, le modèle de l'analyse résume chaque thème (et
+  « En bref ») en 3 à 5 puces « format diapo » et rédige les notes de l'orateur ; la progression s'affiche sous le
+  bouton Exporter, puis la présentation se télécharge d'elle-même. Elle est gardée avec l'analyse (refaite si un
+  thème est approfondi). Garde-fou de fidélité : une puce qui apporte un chiffre ou un nom absent du thème est
+  retirée ; s'il reste moins de deux puces, les idées du thème sont reprises telles quelles. Les notes de l'orateur
+  rappellent aussi le verbatim, la nuance et les sources du thème. « Télécharger sans condensation » reste possible
+  à tout moment, et si le modèle échoue. `POST /api/v2/analyses/{id}/slides`, `GET …/export?format=pptx`.
+
 ## [2.13.0] — 2026-11-29
 
 ### Modifié

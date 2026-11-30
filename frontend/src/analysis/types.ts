@@ -243,6 +243,18 @@ export interface Analysis {
   questions?: Question[];
   /** Thème en cours d'approfondissement, ou dont l'approfondissement a échoué ; null si aucun. */
   deepening?: Deepening | null;
+  /** Présentation PowerPoint : condensation des thèmes par le modèle ; null si jamais demandée. */
+  slides?: SlidesState | null;
+}
+
+export interface SlidesState {
+  status: 'running' | 'done' | 'failed';
+  /** Thèmes déjà condensés, sur le total (« En bref » compris). */
+  done: number;
+  total: number;
+  error: string | null;
+  /** Prête pour la synthèse telle qu'elle est (un thème approfondi depuis : à refaire). */
+  ready: boolean;
 }
 
 export interface Deepening {

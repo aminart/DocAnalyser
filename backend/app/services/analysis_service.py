@@ -501,6 +501,8 @@ class Analysis:
     deepening: dict[str, Any] = field(default_factory=dict)
     # Gros documents : False = synthèse courte (longueur bornée, détail en annexe) ; True = tout rédiger
     full_length: bool = False
+    # Présentation PowerPoint (slides_service) : {"status", "key", "done", "total", "error", "items"} ; vide = jamais préparée
+    slides: dict[str, Any] = field(default_factory=dict)
 
     def step_details(self) -> list[str]:
         total_pages = sum(d.pages for d in self.documents)
@@ -561,9 +563,15 @@ class Analysis:
             "markdown_edited": self.markdown_edited,
             "vision_model_id": self.vision_model_id,
             "full_length": self.full_length,
+            "slides": self._slides(),
             "eta_seconds": max(0, round(self.eta_at - time.time())) if self.status == "running" and self.eta_at else None,
             "activity": self._activity() if self.status == "running" else None,
         }
+
+    def _slides(self) -> dict[str, Any] | None:
+        from app.services import slides_service  # import local : le module dépend de celui-ci
+
+        return slides_service.public(self)
 
     def _activity(self) -> dict[str, Any] | None:
         """Ce que fait le modèle : il lit la requête (rien reçu encore) ou il écrit (caractères reçus)."""

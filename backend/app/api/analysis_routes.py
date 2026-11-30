@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.services import analysis_service as svc
-from app.services import deepen_service, qa_service
+from app.services import deepen_service, pptx_export, qa_service, slides_service
 from app.services import store
 from app.services.export_service import markdown_to_docx, markdown_to_html, markdown_to_pdf
 from app.services.report_markdown import without_annex
@@ -171,6 +171,19 @@ async def dismiss_deepening(analysis_id: str) -> dict:
     return analysis.public()
 
 
+@router.post("/analyses/{analysis_id}/slides", status_code=202)
+async def prepare_slides(analysis_id: str) -> dict:
+    """Présentation PowerPoint : le modèle condense chaque thème en puces et notes de l'orateur (une fois par synthèse)."""
+    analysis = _get(analysis_id)
+    try:
+        slides_service.prepare(analysis)
+    except slides_service.SlidesError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except svc.AnalysisError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return analysis.public()
+
+
 @router.delete("/analyses/{analysis_id}", status_code=204)
 async def delete_analysis(analysis_id: str) -> Response:
     """Supprime une analyse de l'historique, avec ses documents s'ils ne servent pas ailleurs."""
@@ -228,8 +241,12 @@ def _no_diagram(md_text: str) -> str:
 
 
 @router.get("/analyses/{analysis_id}/export")
-async def export_analysis(analysis_id: str, format: Literal["md", "docx", "pdf", "html"] = "md", annex: bool = True) -> Response:
-    """annex=false : sans l'annexe détaillée des gros documents (synthèse courte seule)."""
+async def export_analysis(analysis_id: str, format: Literal["md", "docx", "pdf", "html", "pptx"] = "md", annex: bool = True) -> Response:
+    """annex=false : sans l'annexe détaillée des gros documents (synthèse courte seule).
+
+    pptx : présentation tirée de la synthèse (pas du texte exporté) ; puces condensées par le modèle si
+    POST /slides a été fait pour cette version de la synthèse, sinon reprises telles quelles.
+    """
     analysis = _get(analysis_id)
     if analysis.status != "done":
         raise HTTPException(status_code=400, detail="La synthèse n'est pas encore prête.")
@@ -241,6 +258,9 @@ async def export_analysis(analysis_id: str, format: Literal["md", "docx", "pdf",
     elif format == "docx":
         content = markdown_to_docx(title, _no_diagram(markdown))  # gras, italiques et citations rendus dans Word
         media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    elif format == "pptx":
+        content = pptx_export.build(analysis)
+        media = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
     elif format == "html":
         content, media = markdown_to_html(title, markdown), "text/html; charset=utf-8"
     else:
