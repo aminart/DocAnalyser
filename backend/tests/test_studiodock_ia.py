@@ -6,7 +6,7 @@ import shutil
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core import studiodock_ia
+import studiodock_ia
 from app.main import app
 
 

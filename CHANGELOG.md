@@ -5,6 +5,12 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ## [Non publié]
 
+### Modifié
+
+- `studiodock_ia` n'est plus copié dans l'app : il vient du paquet partagé `studiodock-contrat` (Studio Dock),
+  ce qui apporte `transcription()` et `intervenants()`. Workflow « Mises à jour de la suite » : chaque jour, PR
+  automatique si Night Navy ou ce contrat ont une nouvelle version (tests passés, sans changement de version).
+
 ## [2.14.0] — 2026-11-30
 
 ### Ajouté

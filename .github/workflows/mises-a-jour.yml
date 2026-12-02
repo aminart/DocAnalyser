@@ -1,0 +1,23 @@
+name: Mises à jour de la suite
+
+# Chaque jour : nouvelle version de Night Navy, ou du contrat de Studio Dock (module studiodock_ia) ? Si oui, PR
+# « Mises à jour de la suite », tests passés, sans changement de version. Logique commune à toutes les apps :
+# aminart/StudioDock, .github/workflows/suite-mises-a-jour.yml.
+
+on:
+  schedule:
+    - cron: "43 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  suite:
+    uses: aminart/StudioDock/.github/workflows/suite-mises-a-jour.yml@main
+    with:
+      interface: frontend
+      python: backend
+      requirements: backend/requirements.txt
+      changelog: CHANGELOG.md

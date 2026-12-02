@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from app.core import connexions, studiodock_ia
+import studiodock_ia
+from app.core import connexions
 from app.core.config import settings
 from app.services import llm_client
 from app.services.errors import AnalysisError
@@ -65,7 +66,7 @@ def providers() -> list[ProviderConf]:
 
     - CUSTOM_LLM / CUSTOM_LLM_2 : endpoints compatibles OpenAI.
     - GEMINI / ANTHROPIC : clés de test, proposées seulement si la clé est renseignée.
-    - Connexions de Studio Dock (Réglages › Modèles d'IA, lues avec app/core/studiodock_ia.py) : communes à
+    - Connexions de Studio Dock (Réglages › Modèles d'IA, lues avec studiodock_ia, paquet studiodock-contrat) : communes à
       toutes les apps de la suite, en lecture seule ici ; ignorées si Studio Dock garde à DocAnalyser sa
       configuration propre.
     - Connexions de l'écran Réglages (app/core/connexions.py) : autant que voulu, chacune avec ses modèles.

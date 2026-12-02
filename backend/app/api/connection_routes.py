@@ -20,7 +20,8 @@ import httpx
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from app.core import connexions, studiodock_ia
+import studiodock_ia
+from app.core import connexions
 from app.core.config import ENV_PATH
 from app.services import analysis_service as svc
 from app.services import llm_client
