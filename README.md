@@ -155,11 +155,11 @@ Numérotation `MAJEUR.MINEUR.CORRECTIF` ([versionnage sémantique](https://semve
 
 Publier une version :
 
-1. Vérifier que `CHANGELOG.md` décrit bien ce qui a changé, sous « Non publié ».
-2. `python scripts/bump_version.py minor` (ou `patch`, `major`, ou un numéro `2.2.0`) : met à jour `VERSION`, la version de l'interface et date la section du journal.
-3. Committer, fusionner sur `main`.
-4. Sur GitHub : *Releases › Draft a new release*, tag **`vX.Y.Z`** (le même numéro que `VERSION`), coller la section du journal en description, *Publish release*.
-5. Le workflow « Build Windows exe » compile l'interface, fabrique l'exe, vérifie qu'il démarre et le joint à la release sous le nom `DocAnalyser-X.Y.Z.exe` (quelques minutes). Si le tag ne correspond pas à `VERSION`, il s'arrête avec un message. En même temps, le workflow « Build macOS app » fabrique l'app Mac sur deux Mac de GitHub (puce Apple et Intel), vérifie qu'elle démarre et joint `DocAnalyser-X.Y.Z-mac-apple.dmg` et `DocAnalyser-X.Y.Z-mac-intel.dmg` à la release.
+1. Vérifier que `CHANGELOG.md` décrit bien ce qui a changé, sous « Non publié ». Les PR de travail ne changent pas la version : leurs changements s'y accumulent.
+2. Une PR « Version X.Y.Z » : `python scripts/bump_version.py minor` (ou `patch`, `major`, ou un numéro) met à jour `VERSION`, la version de l'interface et date la section du journal.
+3. La fusionner sur `main` : c'est tout. Le workflow « Release » crée le tag **`vX.Y.Z`** et la release, avec la section du journal en description, puis y joint `DocAnalyser-X.Y.Z.exe`, le zip Windows et les images disque Mac.
+
+Ne pas créer le tag ni la release à la main : un tag posé avant la fusion pointerait sur l'ancienne version. En secours (workflow échoué, release supprimée) : onglet *Actions › Release › Run workflow* publie la version de `main` si elle ne l'est pas déjà.
 
 À chaque push, le même workflow dépose l'exe en artefact `DocAnalyser-windows` (onglet *Actions*). Fabrication à la main, sur un PC Windows : `cd frontend && npm ci && npm run build`, puis à la racine `pip install -r backend/requirements.txt pyinstaller` et `pyinstaller --noconfirm DocAnalyser.spec` (résultat dans `dist\`). Sur un Mac, les mêmes commandes donnent `dist/DocAnalyser.app` ; l'icône Mac est `icone/docanalyser.icns`.
 

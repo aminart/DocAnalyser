@@ -1,0 +1,59 @@
+name: Release
+
+# Publie la release dès qu'une nouvelle version arrive sur main :
+# une PR qui change le fichier VERSION (scripts/bump_version.py) est fusionnée → tag vX.Y.Z, release avec les notes
+# de la section du CHANGELOG, puis les fichiers de l'app y sont joints.
+# Les PR qui ne changent pas VERSION ne publient rien : leurs changements attendent dans « Non publié ».
+# Aussi à la main (onglet Actions › Release › Run workflow) : publie la version de main si elle ne l'est pas déjà.
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.publier.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publier la release
+        id: publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1 || git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "::notice::$tag est déjà publiée : rien à faire."
+            exit 0
+          fi
+          python scripts/notes_de_version.py "$version" > notes.md
+          gh release create "$tag" --target "$GITHUB_SHA" --title "DocAnalyser $version" --notes-file notes.md
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  # Une release créée par ce workflow ne déclenche pas les autres (règle de GitHub) : les fabrications sont appelées ici
+
+  windows:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    uses: ./.github/workflows/build-windows-exe.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+
+  mac:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    uses: ./.github/workflows/build-macos-app.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}

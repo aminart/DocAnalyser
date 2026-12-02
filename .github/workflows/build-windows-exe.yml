@@ -10,6 +10,12 @@ on:
   workflow_dispatch:
   release:
     types: [published]
+  # Appelé par le workflow Release (release publiée automatiquement à la fusion d'une nouvelle version)
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
 
 permissions:
   contents: write
@@ -29,8 +35,8 @@ jobs:
           version="$(tr -d '[:space:]' < VERSION)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "DocAnalyser $version"
-          if [ "${{ github.event_name }}" = "release" ]; then
-            tag="${{ github.event.release.tag_name }}"
+          tag="${{ inputs.tag || github.event.release.tag_name }}"
+          if [ -n "$tag" ]; then
             if [ "$tag" != "v$version" ]; then
               echo "::error::Le tag $tag ne correspond pas au fichier VERSION ($version). Lancer scripts/bump_version.py avant la release."
               exit 1
@@ -76,7 +82,7 @@ jobs:
           if-no-files-found: error
 
       - name: Joindre l'exe et le zip à la release
-        if: github.event_name == 'release'
+        if: inputs.tag != '' || github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -89,4 +95,4 @@ jobs:
           cp CHANGELOG.md "dist/zip/$base/"
           cp "backend/.env.example" "dist/zip/$base/.env.example"
           (cd dist/zip && python -m zipfile -c "../$base.zip" "$base")
-          gh release upload "${{ github.event.release.tag_name }}" "dist/$name" "dist/$base.zip" --clobber
+          gh release upload "${{ inputs.tag || github.event.release.tag_name }}" "dist/$name" "dist/$base.zip" --clobber
