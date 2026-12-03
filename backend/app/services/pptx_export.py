@@ -263,13 +263,13 @@ class Deck:
         self.analysis = analysis
         self.r = analysis.result or {}
         self.labels = LABELS["en" if analysis.language == "en" else "fr"]
-        self.title = _plain(self.r.get("title") or analysis.title or mode_label(analysis.mode, getattr(analysis, "custom", None)))
+        self.title = _plain(self.r.get("title") or analysis.title or mode_label(analysis.mode, getattr(analysis, 'custom', None)))
         self.prs = Presentation()
         _widescreen(self.prs)
         self.prs.core_properties.title = self.title
         self.prs.core_properties.author = "DocAnalyser"
         # Analyse personnalisée : la rubrique finale porte le nom choisi dans la consigne
-        self.labels = {**self.labels, "actions": (getattr(analysis, "custom", None) or {}).get("actions_label")
+        self.labels = {**self.labels, "actions": (getattr(analysis, 'custom', None) or {}).get("actions_label")
                        or self.labels["actions"]}
 
     def slide(self, layout: int = LAYOUT_CONTENT):
@@ -301,7 +301,7 @@ class Deck:
         _place(sub, Inches(1.1), Inches(4.25), Inches(11.2), Inches(1.4))
         spec = next((m for m in all_models() if m.id == (a.active_model_id or a.model_id)), None)
         lines = [
-            f"{mode_label(a.mode, getattr(a, "custom", None))} · {LEVEL_LABELS[a.level]} · {len(a.documents)} {self.labels['documents']}",
+            f"{mode_label(a.mode, getattr(a, 'custom', None))} · {LEVEL_LABELS[a.level]} · {len(a.documents)} {self.labels['documents']}",
             f"{a.created_at.astimezone():%d/%m/%Y} · {spec.name if spec else a.model_id.split(':', 1)[-1]}",
         ]
         stf = sub.text_frame

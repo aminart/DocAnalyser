@@ -111,9 +111,9 @@ def to_markdown(analysis: Analysis) -> str:
     r = analysis.result or {}
     spec = next((m for m in all_models() if m.id == (analysis.active_model_id or analysis.model_id)), None)
     lines = [
-        f"# {r.get('title') or mode_label(analysis.mode, getattr(analysis, "custom", None))}",
+        f"# {r.get('title') or mode_label(analysis.mode, getattr(analysis, 'custom', None))}",
         "",
-        f"_{mode_label(analysis.mode, getattr(analysis, "custom", None))} · {LEVEL_LABELS[analysis.level]} · "
+        f"_{mode_label(analysis.mode, getattr(analysis, 'custom', None))} · {LEVEL_LABELS[analysis.level]} · "
         f"{len(analysis.documents)} document(s) · {spec.name if spec else analysis.model_id}_",
         "",
         *([f"_Corpus volumineux analysé en {cov['batches']} lots ({cov['items']} éléments extraits)._", ""]
@@ -157,7 +157,7 @@ def to_markdown(analysis: Analysis) -> str:
                     lines.append(f"- **{where}** : {side['says']}" if side["says"] else f"- **{where}**")
                 lines.append("")
         if r["actions"]:
-            label = (getattr(analysis, "custom", None) or {}).get("actions_label") or "Pistes d'action"
+            label = (getattr(analysis, 'custom', None) or {}).get("actions_label") or "Pistes d'action"
             lines += [f"## {label}", ""]
             for i, a in enumerate(r["actions"], start=1):
                 tag = f" _(Thème {a['theme']})_" if a.get("theme") else ""
