@@ -155,6 +155,27 @@ def normalize_themes(data: dict[str, Any], doc_names: list[str], checker: QuoteC
     }
 
 
+CONTRADICTION_KINDS = ("Contradiction", "Modification", "Absence")
+
+
+def normalize_contradictions(raw: Any, doc_names: list[str]) -> list[dict[str, Any]]:
+    """Écarts entre documents (mode Comparaison) : chaque côté rattaché à un document réel."""
+    out = []
+    for c in raw if isinstance(raw, list) else []:
+        if not isinstance(c, dict) or not _s(c.get("title")):
+            continue
+        kind = next((k for k in CONTRADICTION_KINDS if k.lower() == _s(c.get("kind")).lower()), "Contradiction")
+        sides = []
+        for side in c.get("sides") or []:
+            if not isinstance(side, dict):
+                continue
+            doc = _match_doc(_s(side.get("document")), doc_names)
+            if doc and (_s(side.get("says")) or _s(side.get("location"))):
+                sides.append({"document": doc, "location": _s(side.get("location")), "says": _s(side.get("says"))})
+        out.append({"kind": kind, "title": _s(c.get("title")), "body": _s(c.get("body")), "sides": sides})
+    return out
+
+
 def normalize_journey(data: dict[str, Any], doc_names: list[str], checker: QuoteChecker) -> dict[str, Any]:
     phases = []
     for raw in data.get("phases") or []:

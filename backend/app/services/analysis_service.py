@@ -39,16 +39,16 @@ from app.services.models import (  # noqa: F401 : réexportés, utilisés via an
     is_configured, model_options, model_options_with_vision, providers,
 )
 from app.services.normalize import (  # noqa: F401
-    QuoteChecker, _match_doc, _s, _str_list, normalize_flow, normalize_journey, normalize_themes,
+    QuoteChecker, _match_doc, _s, _str_list, normalize_contradictions, normalize_flow, normalize_journey, normalize_themes,
 )
 from app.services.parser_service import AnchoredTextBlock, MultiFormatDocumentParser, UnsupportedFormat, check_format
 from app.services.prompts import (  # noqa: F401
     BASE_RULES, COMPLETENESS_RULE, LEVEL_GUIDANCE, LEVEL_LABELS, MODE_GUIDANCE, MODE_LABELS, _full_prompt,
-    _language_rule, _outline_prompt, point_quotas, short_theme_rule,
+    _language_rule, _outline_prompt, completeness_rule, mode_guidance, mode_label, point_quotas, short_theme_rule,
 )
 from app.services.report_markdown import to_markdown, to_mermaid  # noqa: F401
 
-Mode = Literal["global", "transcript", "notes", "flow"]
+Mode = Literal["global", "transcript", "notes", "flow", "compare", "custom"]
 Level = Literal["synth", "detail", "deep"]
 
 
@@ -503,6 +503,12 @@ class Analysis:
     full_length: bool = False
     # Présentation PowerPoint (slides_service) : {"status", "key", "done", "total", "error", "items"} ; vide = jamais préparée
     slides: dict[str, Any] = field(default_factory=dict)
+    # Analyse personnalisée : {"name", "request", "instruction", "plan": [{"title", "scope"}], "tone", "actions_label"}
+    custom: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def mode_label(self) -> str:
+        return mode_label(self.mode, self.custom)
 
     def step_details(self) -> list[str]:
         total_pages = sum(d.pages for d in self.documents)
@@ -512,6 +518,8 @@ class Analysis:
             f"{n} fichier{'s' if n > 1 else ''} · {total_pages} page{'s' if total_pages > 1 else ''}",
             "Repérage des passages, intervenants et citations",
             "Reconstitution des étapes du parcours" if self.mode == "flow"
+            else "Mise en regard des documents, point par point" if self.mode == "compare"
+            else "Repérage de ce que demande la consigne" if self.mode == "custom"
             else "Regroupement des idées récurrentes entre documents",
             f"Niveau {LEVEL_LABELS[self.level].lower()}{cite}",
             "Structuration par étapes, frictions et opportunités" if self.mode == "flow"
@@ -544,7 +552,8 @@ class Analysis:
             "preview": self.preview,
             "title": self.title,
             "mode": self.mode,
-            "mode_label": MODE_LABELS[self.mode],
+            "mode_label": self.mode_label,
+            "custom": self.custom or None,
             "level": self.level,
             "level_label": LEVEL_LABELS[self.level],
             "model_id": self.model_id,
@@ -586,10 +595,10 @@ class Analysis:
         spec = next((m for m in all_models() if m.id == (self.active_model_id or self.model_id)), None)
         return {
             "id": self.id,
-            "title": self.title or MODE_LABELS[self.mode],
+            "title": self.title or self.mode_label,
             "status": self.status,
             "mode": self.mode,
-            "mode_label": MODE_LABELS[self.mode],
+            "mode_label": self.mode_label,
             "level_label": LEVEL_LABELS[self.level],
             "model_name": spec.name if spec else self.model_id.split(":", 1)[-1],
             "documents": [d.name for d in self.documents],
@@ -600,13 +609,39 @@ class Analysis:
 ANALYSES: dict[str, Analysis] = {}
 
 
+def clean_custom(custom: dict[str, Any] | None) -> dict[str, Any]:
+    """Consigne d'une analyse personnalisée, nettoyée : textes rognés, parties vides retirées."""
+    c = custom or {}
+    plan = [{"title": _s(p.get("title")), "scope": _s(p.get("scope"))}
+            for p in c.get("plan") or [] if isinstance(p, dict) and _s(p.get("title"))]
+    return {
+        "name": _s(c.get("name")), "request": _s(c.get("request")), "instruction": _s(c.get("instruction")),
+        "plan": plan, "tone": _s(c.get("tone")) or "neutre", "actions_label": _s(c.get("actions_label")),
+        **({"template_id": _s(c.get("template_id"))} if _s(c.get("template_id")) else {}),
+    }
+
+
+def guidance(analysis: Analysis) -> str:
+    """Consigne propre au mode de l'analyse (documents comparés, demande de l'analyse personnalisée)."""
+    return mode_guidance(analysis.mode, analysis.custom, [d.name for d in analysis.documents])
+
+
 def create_analysis(
     document_ids: list[str], mode: str, level: str, model_id: str, language: str, cite: bool,
     sections: dict[str, str] | None = None, vision_model_id: str = "", full_length: bool = False,
+    custom: dict[str, Any] | None = None,
 ) -> Analysis:
-    """sections : pages (ou slides) à analyser par document, par exemple {id: "12-45, 80"} ; absent = tout."""
+    """sections : pages (ou slides) à analyser par document, par exemple {id: "12-45, 80"} ; absent = tout.
+
+    custom : consigne de l'analyse personnalisée (mode « custom »), voir clean_custom.
+    """
     if mode not in MODE_LABELS:
         raise AnalysisError(f"Mode inconnu : {mode}")
+    custom = clean_custom(custom) if mode == "custom" else {}
+    if mode == "custom" and not (custom["instruction"] or custom["request"]):
+        raise AnalysisError("Décrivez l'analyse voulue : la consigne de l'analyse personnalisée est vide.")
+    if mode == "compare" and len(set(document_ids)) < 2:
+        raise AnalysisError("La comparaison demande au moins deux documents.")
     if level not in LEVEL_LABELS:
         raise AnalysisError(f"Niveau inconnu : {level}")
     spec = get_model(model_id)
@@ -637,7 +672,7 @@ def create_analysis(
     analysis = Analysis(
         id=str(uuid.uuid4()), mode=mode, level=level, model_id=model_id,
         language=language, cite=cite, documents=docs, created_at=datetime.now(timezone.utc),
-        vision_model_id=vision_model_id, full_length=full_length,
+        vision_model_id=vision_model_id, full_length=full_length, custom=custom,
     )
     ANALYSES[analysis.id] = analysis
     store.save_analysis(analysis)
@@ -653,7 +688,7 @@ def retry_analysis(old: Analysis) -> Analysis:
     if old.status not in ("failed", "cancelled"):
         raise AnalysisError("Seule une analyse échouée ou annulée peut être reprise.")
     new = create_analysis([d.id for d in old.documents], old.mode, old.level, old.model_id, old.language, old.cite,
-                          vision_model_id=old.vision_model_id, full_length=old.full_length)
+                          vision_model_id=old.vision_model_id, full_length=old.full_length, custom=old.custom)
     delete_analysis(old)  # ses documents servent à la nouvelle : ils sont gardés
     return new
 
@@ -813,8 +848,11 @@ async def _run(analysis: Analysis, spec: ModelSpec) -> None:
         normalize = normalize_journey if analysis.mode == "flow" else normalize_themes
         result = normalize(data, doc_names, checker)
         result["coverage"] = data.get("coverage")
+        if analysis.mode == "compare":
+            result["contradictions"] = normalize_contradictions(data.get("contradictions"), doc_names)
+            result["stats"]["contradictions"] = len(result["contradictions"])
         _flag_sources(result, analysis.documents)
-        analysis.title = result["title"] or analysis.title or MODE_LABELS[analysis.mode]
+        analysis.title = result["title"] or analysis.title or analysis.mode_label
         result["title"] = analysis.title
         analysis.result = result
         analysis.markdown = to_markdown(analysis)
@@ -876,6 +914,10 @@ def _flag_sources(result: dict[str, Any], documents: list[StoredDocument]) -> No
             for src in p["sources"]:
                 doc = by_name.get(src["document"])
                 src["found"] = bool(doc and src["location"] and location_exists(doc, src["location"]))
+    for c in result.get("contradictions") or []:
+        for side in c["sides"]:
+            doc = by_name.get(side["document"])
+            side["found"] = bool(doc and side["location"] and location_exists(doc, side["location"]))
 
 
 _JSON_STR = r'"((?:[^"\\]|\\.)*)"'
@@ -896,9 +938,9 @@ def _streamed_names(text: str, mode: str) -> tuple[str, list[str]]:
     if start < 0:
         return title, []
     segment = text[start:]
-    end = segment.find('"actions"' if mode != "flow" else '"flow"')
-    if end > 0:
-        segment = segment[:end]
+    ends = [i for i in (segment.find(k) for k in (('"flow"',) if mode == "flow" else ('"contradictions"', '"actions"'))) if i > 0]
+    if ends:
+        segment = segment[:min(ends)]
     names = [decode(n) for n in re.findall(rf'"{field_name}"\s*:\s*' + _JSON_STR, segment)]
     return title, [n.strip() for n in names if n.strip()]
 
@@ -931,7 +973,7 @@ async def _run_single_pass(analysis: Analysis, chain: list[ModelSpec], corpus: s
     creeper = asyncio.create_task(creep())
     try:
         data = await _call_json(
-            analysis, chain, _full_prompt(analysis.mode, analysis.level, analysis.language, analysis.cite),
+            analysis, chain, _full_prompt(analysis.mode, analysis.level, analysis.language, analysis.cite, guidance(analysis)),
             "Corpus :\n\n" + corpus, on_text=on_text, patient=patient,
         )
     finally:

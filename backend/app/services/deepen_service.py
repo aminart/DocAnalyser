@@ -34,7 +34,7 @@ class DeepenError(svc.AnalysisError):
 def _prompt(analysis: svc.Analysis) -> str:
     return "\n\n".join([
         svc.BASE_RULES,
-        svc.MODE_GUIDANCE[analysis.mode],
+        svc.guidance(analysis),
         "Approfondis un seul thème d'une synthèse existante, à partir des passages des documents fournis. "
         "La nouvelle version remplace l'ancienne : garde chaque information de l'ancienne version (aucun point, "
         "chiffre, nom ou verbatim ne doit disparaître), vérifie-la dans les passages, puis ajoute tout ce que les "

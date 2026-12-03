@@ -6,6 +6,8 @@ MODE_LABELS: dict[str, str] = {
     "transcript": "Synthèse de transcription",
     "notes": "Synthèse de notes en vrac",
     "flow": "Flux et parcours utilisateurs",
+    "compare": "Comparaison de documents",
+    "custom": "Analyse personnalisée",
 }
 LEVEL_LABELS: dict[str, str] = {"synth": "Synthétique", "detail": "Détaillé", "deep": "Très détaillé"}
 
@@ -41,7 +43,71 @@ MODE_GUIDANCE: dict[str, str] = {
         "le parcours : frictions, opportunités, ressenti et priorités restent vides, sauf ce que le document dit "
         "lui-même."
     ),
+    "compare": (
+        "Il s'agit de comparer et de croiser plusieurs documents : versions successives d'un même texte, ou sources "
+        "différentes sur un même sujet. Les thèmes sont les points de comparaison. Pour chaque thème, le résumé situe "
+        "la position de chaque document ; chaque point clé dit ce qu'affirme un document précis (ou ce que plusieurs "
+        "partagent), avec ses sources, en nommant le document dans le texte ; « nuance » décrit l'écart principal "
+        "entre les documents sur ce thème (chaîne vide s'ils concordent). Signale ce qu'un document dit et que les "
+        "autres ne disent pas. Les pistes d'action sont uniquement les recommandations, demandes ou décisions "
+        "exprimées dans les documents ; liste vide s'ils n'en contiennent pas."
+    ),
 }
+
+TONES: dict[str, str] = {
+    "neutre": "",
+    "formel": "Ton : formel et soutenu, comme dans une note officielle.",
+    "pedagogique": "Ton : pédagogique ; explique les notions et les termes techniques simplement.",
+    "direct": "Ton : direct et opérationnel ; phrases courtes, l'essentiel d'abord.",
+}
+
+
+def compare_order(doc_names: list[str]) -> str:
+    """Ordre des documents comparés : pour des versions, il sert de chronologie."""
+    listing = "\n".join(f"{i}. {n}" for i, n in enumerate(doc_names, start=1))
+    return (f"Documents comparés, dans l'ordre fourni :\n{listing}\nS'il s'agit de versions d'un même document, "
+            "considère cet ordre comme chronologique (le premier est le plus ancien), sauf si les documents "
+            "indiquent eux-mêmes une autre date ou un autre numéro de version.")
+
+
+def custom_guidance(custom: dict) -> str:
+    """Consigne d'une analyse personnalisée : besoin reformulé, plan de sortie, ton et rubrique finale."""
+    parts = [f"Analyse demandée : {custom.get('instruction') or custom.get('request') or ''}".strip()]
+    plan = [p for p in custom.get("plan") or [] if (p.get("title") or "").strip()]
+    if plan:
+        listing = "\n".join(f"{i}. {p['title'].strip()}" + (f" — {p['scope'].strip()}" if (p.get("scope") or "").strip() else "")
+                            for i, p in enumerate(plan, start=1))
+        parts.append("Plan imposé : les thèmes de la synthèse sont exactement les parties suivantes, dans cet ordre et "
+                     "avec ces intitulés. Omets une partie seulement si le corpus ne contient rien qui s'y rapporte.\n"
+                     + listing)
+    parts.append("Ne retiens du corpus que ce qui sert cette analyse : ignore le reste, même s'il est important "
+                 "par ailleurs.")
+    label = (custom.get("actions_label") or "").strip()
+    if label:
+        parts.append(f"« actions » correspond à la rubrique « {label} » : formule ce que la consigne demande sous "
+                     "cette rubrique, chaque élément justifié par des informations du corpus (sans rien inventer).")
+    else:
+        parts.append("« actions » reste une liste vide ([]).")
+    tone = TONES.get(custom.get("tone") or "neutre", "")
+    if tone:
+        parts.append(tone)
+    return "\n".join(parts)
+
+
+def mode_guidance(mode: str, custom: dict | None = None, doc_names: list[str] | None = None) -> str:
+    """Consigne propre au mode ; Comparaison et Analyse personnalisée dépendent des documents et de la demande."""
+    if mode == "custom":
+        return custom_guidance(custom or {})
+    if mode == "compare":
+        return MODE_GUIDANCE["compare"] + ("\n" + compare_order(doc_names) if doc_names else "")
+    return MODE_GUIDANCE[mode]
+
+
+def mode_label(mode: str, custom: dict | None = None) -> str:
+    """Libellé du mode ; une analyse personnalisée porte le nom de sa consigne."""
+    if mode == "custom" and custom and (custom.get("name") or "").strip():
+        return custom["name"].strip()
+    return MODE_LABELS[mode]
 
 # Le niveau règle la profondeur de rédaction de chaque élément, jamais le nombre
 # d'éléments : tous les thèmes, étapes et frictions présents dans le corpus sont traités.
@@ -50,6 +116,15 @@ COMPLETENESS_RULE = (
     "apparaissent en fin de document. Leur nombre dépend uniquement du corpus, pas du niveau demandé. "
     "Ne supprime jamais un élément important pour raccourcir ; le niveau ne change que la profondeur de rédaction."
 )
+# Analyse personnalisée : seul compte ce qui sert la demande, mais tout ce qui la sert, jusqu'à la fin du corpus.
+CUSTOM_COMPLETENESS_RULE = (
+    "Exhaustivité : relève tout ce que le corpus contient d'utile à l'analyse demandée, y compris en fin de document. "
+    "Le niveau ne change que la profondeur de rédaction."
+)
+
+
+def completeness_rule(mode: str) -> str:
+    return CUSTOM_COMPLETENESS_RULE if mode == "custom" else COMPLETENESS_RULE
 
 # Découpage en points : une information distincte par point, chacune avec sa source.
 # Sans cette règle, le modèle fusionne plusieurs faits dans un seul long point.
@@ -207,6 +282,26 @@ THEMES_SCHEMA = """{
   ]
 }"""
 
+CONTRADICTIONS_SCHEMA = """[
+    {
+      "kind": "Contradiction | Modification | Absence",
+      "title": "l'écart en une phrase courte",
+      "body": "1 à 2 phrases d'explication",
+      "sides": [{"document": "nom exact du document", "location": "repère exact du passage", "says": "ce qu'affirme ce document, en une phrase"}]
+    }
+  ]"""
+
+CONTRADICTIONS_RULE = (
+    "« contradictions » liste les écarts entre documents : « Contradiction » pour des affirmations incompatibles "
+    "(chiffres, dates, faits, positions), « Modification » pour un changement important d'une version à l'autre, "
+    "« Absence » pour un point important traité par un document et passé sous silence par un autre. Chaque écart "
+    "donne, dans « sides », ce que dit chaque document concerné avec son repère. Ne signale que des écarts réels, "
+    "visibles dans les documents ; liste vide ([]) s'il n'y en a pas."
+)
+
+COMPARE_SCHEMA = THEMES_SCHEMA.replace(
+    '  "actions": [', '  "contradictions": ' + CONTRADICTIONS_SCHEMA + ',\n  "actions": [', 1)
+
 FLOW_SCHEMA = """{
   "title": "titre court et explicite du parcours",
   "brief": "2 à 3 phrases qui résument le parcours ; entoure de *astérisques* un seul groupe de 2 à 6 mots, le plus important",
@@ -252,22 +347,23 @@ FLOW_SCHEMA = """{
 }"""
 
 
-def _outline_prompt(mode: str, level: str, language: str) -> str:
+def _outline_prompt(mode: str, level: str, language: str, guidance_text: str | None = None) -> str:
     schema = FLOW_OUTLINE_SCHEMA if mode == "flow" else THEMES_OUTLINE_SCHEMA
     guidance = FLOW_LEVEL_GUIDANCE[level] if mode == "flow" else LEVEL_GUIDANCE[level]
     target = "les étapes du parcours, dans l'ordre chronologique" if mode == "flow" else "les grands thèmes, du plus au moins présent"
     return "\n\n".join([
         BASE_RULES,
-        MODE_GUIDANCE[mode],
+        guidance_text or mode_guidance(mode),
         f"Première passe : identifie uniquement {target}.",
-        COMPLETENESS_RULE,
+        completeness_rule(mode),
         guidance,
         _language_rule(language),
         "Schéma JSON attendu :\n" + schema,
     ])
 
 
-def _full_prompt(mode: str, level: str, language: str, cite: bool) -> str:
+def _full_prompt(mode: str, level: str, language: str, cite: bool, guidance_text: str | None = None) -> str:
+    """guidance_text : consigne du mode déjà construite (Comparaison, Analyse personnalisée) ; sinon celle du mode."""
     if mode == "flow":
         parts = [
             BASE_RULES,
@@ -283,12 +379,13 @@ def _full_prompt(mode: str, level: str, language: str, cite: bool) -> str:
     else:
         parts = [
             BASE_RULES,
-            MODE_GUIDANCE[mode],
-            COMPLETENESS_RULE,
+            guidance_text or mode_guidance(mode),
+            completeness_rule(mode),
             LEVEL_GUIDANCE[level],
             "« theme » dans actions est le numéro (1, 2, ...) du thème concerné. Autant de pistes d'action que le corpus en justifie.",
             "Indique les sources de chaque point." if cite else "Laisse « sources » vide ([]) pour chaque point.",
+            *([CONTRADICTIONS_RULE] if mode == "compare" else []),
             _language_rule(language),
-            "Schéma JSON attendu :\n" + THEMES_SCHEMA,
+            "Schéma JSON attendu :\n" + (COMPARE_SCHEMA if mode == "compare" else THEMES_SCHEMA),
         ]
     return "\n\n".join(parts)

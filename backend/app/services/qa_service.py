@@ -174,10 +174,43 @@ def budget_chars(spec: "ModelSpec") -> int:
     return int(min(settings.QA_CONTEXT_TOKENS, window) * svc.CHARS_PER_TOKEN)
 
 
+BALANCED_SHARE = 0.5  # plusieurs documents : part du budget réservée d'abord aux meilleurs passages de chacun
+
+
+def _balanced(index: BM25, scores: list[float], ranked: list[int], budget: int) -> list[int]:
+    """Plusieurs documents : chacun voit d'abord ses meilleurs passages retenus, dans sa part du budget.
+
+    Sans cela, le document qui emploie le plus les mots de la question occupe tout le budget, et une question
+    qui compare ou croise les documents (« que dit chaque version de… ? ») ne voit qu'un seul côté.
+    """
+    docs = list(dict.fromkeys(index.passages[i].document for i in ranked))
+    if len(docs) < 2:
+        return ranked
+    share = budget * BALANCED_SHARE / len(docs)
+    first: list[int] = []
+    for doc in docs:
+        used = 0
+        for i in ranked:
+            p = index.passages[i]
+            if p.document != doc:
+                continue
+            size = len(p.segment())
+            if used + size > share:
+                break
+            first.append(i)
+            used += size
+    picked = set(first)
+    return first + [i for i in ranked if i not in picked]
+
+
 def select_passages(index: BM25, weighted_terms: dict[str, float], budget: int) -> list[Passage]:
-    """Meilleurs passages selon BM25 jusqu'au budget, remis dans l'ordre de lecture."""
+    """Meilleurs passages selon BM25 jusqu'au budget, remis dans l'ordre de lecture.
+
+    Avec plusieurs documents, une part du budget est d'abord répartie entre eux (voir _balanced).
+    """
     scores = index.scores(weighted_terms)
     ranked = sorted((i for i, s in enumerate(scores) if s > 0), key=lambda i: scores[i], reverse=True)
+    ranked = _balanced(index, scores, ranked, budget)
     chosen, used, seen_lines = [], 0, set()
     for i in ranked:
         p = index.passages[i]

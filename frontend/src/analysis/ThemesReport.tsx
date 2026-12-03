@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { analysisApi } from './api';
 import { SourcePanel } from './SourcePanel';
-import { Analysis, SourceRequest, Theme, ThemesResult } from './types';
+import { Analysis, Contradiction, SourceRequest, Theme, ThemesResult } from './types';
 import {
   Disclaimer,
   Emphasis,
@@ -24,6 +24,61 @@ const ACTIONS_LABEL: Record<string, string> = {
   transcript: 'Décisions et prochaines étapes',
   notes: 'Prochaines étapes',
 };
+
+const GAP_STYLE: Record<Contradiction['kind'], string> = {
+  Contradiction: 'bg-danger-soft text-danger-text',
+  Modification: 'bg-accent-softer text-accent-ink',
+  Absence: 'bg-warning-soft text-warning-text',
+};
+
+/** Mode Comparaison : contradictions, modifications et absences, avec ce que dit chaque document. */
+const Gaps: React.FC<{ gaps: Contradiction[]; exported: boolean; onSource: (r: SourceRequest) => void }> = ({
+  gaps,
+  exported,
+  onSource,
+}) => (
+  <section id="ecarts" aria-labelledby="ecarts-h" className="flex scroll-mt-6 flex-col gap-[18px] rounded-2xl border border-line bg-surface px-9 py-7">
+    <div className="flex flex-col gap-1">
+      <h2 id="ecarts-h" className="m-0 text-2xl font-bold tracking-[-0.01em]">
+        Écarts entre documents
+      </h2>
+      <span className="text-sm text-ink-muted">
+        Contradictions, modifications d’une version à l’autre et points passés sous silence par un document.
+      </span>
+    </div>
+    <ul className="m-0 flex list-none flex-col p-0">
+      {gaps.map((g, i) => (
+        <li key={i} className="flex flex-col gap-2.5 border-t border-surface-3 py-4">
+          <span className="flex flex-wrap items-center gap-2.5">
+            <span className={`rounded-full px-2.5 py-[3px] text-xs font-semibold ${GAP_STYLE[g.kind] ?? GAP_STYLE.Contradiction}`}>{g.kind}</span>
+            <span className="text-base font-bold">{g.title}</span>
+          </span>
+          {g.body && <span className="text-[15px] leading-[1.55] text-ink-body">{g.body}</span>}
+          {g.sides.length > 0 && (
+            <span className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(220px,1fr))]">
+              {g.sides.map((sd, k) => (
+                <span key={k} className="flex flex-col gap-1 rounded-lg border border-line bg-bg px-3 py-2.5">
+                  <SourceRef
+                    exported={exported}
+                    onClick={() => onSource({ document: sd.document, location: sd.location, text: sd.says })}
+                    title={`Voir le passage d'origine : ${sd.document} — ${sd.location}`}
+                    className={`inline-flex w-fit items-center gap-[5px] border-none bg-transparent p-0 text-xs font-semibold hover:text-accent-ink ${
+                      sd.found === false ? 'text-warning-text' : 'text-ink-muted'
+                    }`}
+                  >
+                    <Icons.file size={12} />
+                    {[shortDocName(sd.document), sd.location].filter(Boolean).join(' ')}
+                  </SourceRef>
+                  {sd.says && <span className="text-[15px] leading-[1.5] text-ink">{sd.says}</span>}
+                </span>
+              ))}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  </section>
+);
 
 const DEEPEN_HINT = 'Réécrit ce thème en version très détaillée à partir des passages des documents qui le concernent.';
 
@@ -158,7 +213,9 @@ export const ThemesReport: React.FC<{
   const nDocs = analysis.documents.length;
   // Tout ce que le modèle a rédigé est affiché : le niveau a déjà réglé la profondeur de la synthèse.
   const showSources = analysis.cite;
-  const actionsLabel = ACTIONS_LABEL[analysis.mode] ?? ACTIONS_LABEL.global;
+  const actionsLabel =
+    (analysis.mode === 'custom' && analysis.custom?.actions_label) || ACTIONS_LABEL[analysis.mode] || ACTIONS_LABEL.global;
+  const gaps = result.contradictions ?? [];
 
   const themes = result.themes.map((t, i) => ({
     ...t,
@@ -173,6 +230,9 @@ export const ThemesReport: React.FC<{
     [result.stats.themes, 'grands thèmes'],
     [result.stats.points, 'points clés'],
     [result.stats.quotes, result.stats.quotes_exact === result.stats.quotes ? 'verbatims, tous vérifiés' : `verbatims (${result.stats.quotes_exact} vérifiés mot pour mot)`],
+    ...(analysis.mode === 'compare'
+      ? ([[gaps.length, gaps.length > 1 ? 'écarts entre documents' : 'écart entre documents']] as const)
+      : []),
     [result.stats.actions, actionsLabel.toLowerCase()],
   ] as const;
 
@@ -215,6 +275,12 @@ export const ThemesReport: React.FC<{
                 <span className="text-xs text-ink-muted">{t.points.length}</span>
               </a>
             ))}
+            {gaps.length > 0 && (
+              <a href="#ecarts" onClick={scrollTo('ecarts')} className="flex items-center gap-2.5 rounded-lg px-3 py-[9px] font-semibold text-ink no-underline hover:bg-surface">
+                Écarts entre documents
+                <span className="ml-auto text-xs font-normal text-ink-muted">{gaps.length}</span>
+              </a>
+            )}
             {result.actions.length > 0 && (
               <a href="#actions" onClick={scrollTo('actions')} className="flex items-center gap-2.5 rounded-lg px-3 py-[9px] font-semibold text-ink no-underline hover:bg-surface">
                 {actionsLabel}
@@ -453,6 +519,8 @@ export const ThemesReport: React.FC<{
               )}
             </section>
           ))}
+
+          {gaps.length > 0 && <Gaps gaps={gaps} exported={exported} onSource={setSource} />}
 
           {/* Pistes d'action */}
           {result.actions.length > 0 && (

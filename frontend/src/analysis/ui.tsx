@@ -82,6 +82,21 @@ export const Icons = {
     </>,
     { strokeWidth: 1.8 },
   ),
+  modeCompare: icon(
+    <>
+      <rect x="3" y="4" width="7" height="16" rx="1.5" />
+      <rect x="14" y="4" width="7" height="16" rx="1.5" />
+      <path d="M10 9h4M10 15h4" />
+    </>,
+    { strokeWidth: 1.8 },
+  ),
+  modeCustom: icon(
+    <>
+      <path d="M4 20l4-1 10.5-10.5a2.1 2.1 0 0 0-3-3L5 16l-1 4z" />
+      <path d="M14 7l3 3" />
+    </>,
+    { strokeWidth: 1.8 },
+  ),
   modeFlow: icon(
     <>
       <circle cx="5" cy="6" r="2.2" />
@@ -636,7 +651,10 @@ export const CoverageNote: React.FC<{ coverage?: Coverage | null }> = ({ coverag
     <p className="m-0 text-xs leading-normal text-ink-muted">
       Corpus volumineux analysé en {coverage.batches} lots : {coverage.items} éléments extraits puis rédigés depuis les
       passages d'origine.
-      {coverage.unassigned > 0 && ` ${coverage.unassigned} éléments sans thème dédié sont regroupés dans « Autres points ».`}
+      {coverage.unassigned > 0 &&
+        (coverage.off_topic
+          ? ` ${coverage.unassigned} éléments sans rapport avec la consigne ont été écartés.`
+          : ` ${coverage.unassigned} éléments sans thème dédié sont regroupés dans « Autres points ».`)}
       {coverage.recovered > 0 &&
         ` ${coverage.recovered} éléments que la rédaction n'avait pas repris ont été rajoutés tels qu'extraits.`}
       {coverage.short &&
