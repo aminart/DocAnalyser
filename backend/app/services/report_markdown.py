@@ -5,7 +5,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from app.services.models import all_models
-from app.services.prompts import LEVEL_LABELS, MODE_LABELS
+from app.services.prompts import LEVEL_LABELS, mode_label
 
 if TYPE_CHECKING:
     from app.services.analysis_service import Analysis
@@ -111,9 +111,9 @@ def to_markdown(analysis: Analysis) -> str:
     r = analysis.result or {}
     spec = next((m for m in all_models() if m.id == (analysis.active_model_id or analysis.model_id)), None)
     lines = [
-        f"# {r.get('title') or MODE_LABELS[analysis.mode]}",
+        f"# {r.get('title') or mode_label(analysis.mode, getattr(analysis, "custom", None))}",
         "",
-        f"_{MODE_LABELS[analysis.mode]} · {LEVEL_LABELS[analysis.level]} · "
+        f"_{mode_label(analysis.mode, getattr(analysis, "custom", None))} · {LEVEL_LABELS[analysis.level]} · "
         f"{len(analysis.documents)} document(s) · {spec.name if spec else analysis.model_id}_",
         "",
         *([f"_Corpus volumineux analysé en {cov['batches']} lots ({cov['items']} éléments extraits)._", ""]
@@ -146,8 +146,19 @@ def to_markdown(analysis: Analysis) -> str:
                 n = len(t["details"])
                 lines += [f"_Détail complet : {n} élément{'s' if n > 1 else ''} extrait{'s' if n > 1 else ''} "
                           "des documents, en annexe._", ""]
+        if r.get("contradictions"):
+            lines += ["## Contradictions et écarts entre documents", ""]
+            for c in r["contradictions"]:
+                lines += [f"### [{c['kind']}] {c['title']}", ""]
+                if c["body"]:
+                    lines += [c["body"], ""]
+                for side in c["sides"]:
+                    where = " ".join(x for x in (side["document"], side["location"]) if x)
+                    lines.append(f"- **{where}** : {side['says']}" if side["says"] else f"- **{where}**")
+                lines.append("")
         if r["actions"]:
-            lines += ["## Pistes d'action", ""]
+            label = (getattr(analysis, "custom", None) or {}).get("actions_label") or "Pistes d'action"
+            lines += [f"## {label}", ""]
             for i, a in enumerate(r["actions"], start=1):
                 tag = f" _(Thème {a['theme']})_" if a.get("theme") else ""
                 lines.append(f"{i}. **{a['title']}** {a['body']}{tag}")

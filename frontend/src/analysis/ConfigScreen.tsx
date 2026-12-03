@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { analysisApi, MODELS_CHANGED } from './api';
-import { Analysis, AnalysisLevel, AnalysisMode, ModelInfo, UploadedDocument } from './types';
+import { Analysis, AnalysisLevel, AnalysisMode, CustomSpec, ModelInfo, UploadedDocument } from './types';
+import { CustomPanel, EMPTY_CUSTOM } from './CustomPanel';
 import { formatRemaining } from './ProgressScreen';
 import { FileBadge, Icons, extOf, formatSize } from './ui';
 
@@ -87,6 +88,20 @@ export const MODES: {
     desc: 'Reconstitue les étapes d’un parcours, ses points de friction, ses irritants et les opportunités.',
     ideal: 'recherche UX, parcours client',
     Icon: Icons.modeFlow,
+  },
+  {
+    id: 'compare',
+    title: 'Comparaison de documents',
+    desc: 'Met plusieurs documents en regard, point par point, et relève contradictions, modifications et absences.',
+    ideal: 'versions d’un contrat, sources croisées, offres',
+    Icon: Icons.modeCompare,
+  },
+  {
+    id: 'custom',
+    title: 'Analyse personnalisée',
+    desc: 'Décrivez votre besoin en une phrase : le modèle en tire une consigne et un plan, que vous ajustez.',
+    ideal: 'risques, engagements, questions à poser…',
+    Icon: Icons.modeCustom,
   },
 ];
 
@@ -186,6 +201,7 @@ export const ConfigScreen: React.FC<{ onLaunched: (analysis: Analysis) => void; 
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [recu, setRecu] = useState<string | null>(null);
   const [mode, setMode] = useState<AnalysisMode>('global');
+  const [custom, setCustom] = useState<CustomSpec>(EMPTY_CUSTOM);
   const [level, setLevel] = useState<AnalysisLevel>('detail');
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [modelsError, setModelsError] = useState<string | null>(null);
@@ -326,8 +342,11 @@ export const ConfigScreen: React.FC<{ onLaunched: (analysis: Analysis) => void; 
     }
   };
 
+  const customMissing = mode === 'custom' && !custom.instruction.trim() && !custom.request.trim();
+  const compareMissing = mode === 'compare' && ready.length < 2;
   const canLaunch =
-    ready.length > 0 && !uploading && !!selectedModel && !submitting && (!imagesOnly.length || !!vision) && !selectionErrors.length;
+    ready.length > 0 && !uploading && !!selectedModel && !submitting && (!imagesOnly.length || !!vision) && !selectionErrors.length &&
+    !customMissing && !compareMissing;
   const blocker: React.ReactNode = !ready.length
     ? 'Importez au moins un document.'
     : uploading
@@ -346,7 +365,11 @@ export const ConfigScreen: React.FC<{ onLaunched: (analysis: Analysis) => void; 
           ? `${imagesOnly.join(', ')} ne contient que des images : choisissez un modèle pour les lire.`
           : selectionErrors.length
             ? `Corrigez les pages à analyser de ${selectionErrors.join(', ')}.`
-            : null;
+            : compareMissing
+              ? 'La comparaison demande au moins deux documents.'
+              : customMissing
+                ? 'Décrivez votre besoin pour l’analyse personnalisée.'
+                : null;
 
   const launch = async () => {
     if (!canLaunch || !selectedModel) return;
@@ -361,6 +384,10 @@ export const ConfigScreen: React.FC<{ onLaunched: (analysis: Analysis) => void; 
         language,
         cite,
         full_length: mode !== 'flow' && fullLength,
+        custom:
+          mode === 'custom'
+            ? { ...custom, plan: custom.plan.filter((p) => p.title.trim()), instruction: custom.instruction.trim() || custom.request.trim() }
+            : undefined,
         vision_model_id: vision?.id,
         sections: Object.fromEntries(
           ready.filter((f) => f.doc?.sections && f.selection?.trim()).map((f) => [f.doc!.id, f.selection!.trim()]),
@@ -541,6 +568,25 @@ export const ConfigScreen: React.FC<{ onLaunched: (analysis: Analysis) => void; 
                 );
               })}
             </div>
+            {mode === 'compare' && (
+              <p className="m-0 mt-4 text-sm text-ink-muted">
+                Pour des versions successives d’un même document, importez-les dans l’ordre, de la plus ancienne à la
+                plus récente : l’ordre sert de chronologie.
+                {ready.length < 2 && <span className="font-semibold text-warning-text"> Importez au moins deux documents.</span>}
+              </p>
+            )}
+            {mode === 'custom' && (
+              <CustomPanel
+                value={custom}
+                onChange={setCustom}
+                level={level}
+                onLevel={setLevel}
+                modelId={selectedModel?.id ?? null}
+                local={!!selectedModel?.local}
+                language={language}
+                documentIds={ready.map((f) => f.doc!.id)}
+              />
+            )}
           </section>
 
           {/* 3 · Niveau */}

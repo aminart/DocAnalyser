@@ -1,6 +1,6 @@
 import {
-  Analysis, AnalysisLevel, Question, AnalysisSummary, AnalysisMode, ConnectionForm, ConnectionsState, ConnectionTest, ModelInfo,
-  SourcePassage, SourceRequest, UploadedDocument,
+  Analysis, AnalysisLevel, AnalysisTemplate, Question, AnalysisSummary, AnalysisMode, ConnectionForm, ConnectionsState,
+  ConnectionTest, CustomSpec, ModelInfo, SourcePassage, SourceRequest, UploadedDocument,
 } from './types';
 
 // Même origine : le backend sert l'interface (et Vite relaie /api en développement, voir vite.config.ts).
@@ -46,6 +46,8 @@ export const analysisApi = {
     vision_model_id?: string;
     /** Gros documents : tout rédiger (true) plutôt qu'une synthèse courte avec le détail en annexe. */
     full_length?: boolean;
+    /** Analyse personnalisée : consigne, plan, ton et rubrique finale. */
+    custom?: CustomSpec;
   }): Promise<Analysis> {
     return request<Analysis>('/analyses', {
       method: 'POST',
@@ -104,6 +106,28 @@ export const analysisApi = {
 
   /** Présentation PowerPoint : le modèle condense chaque thème en puces et notes de l'orateur (une fois par synthèse). */
   prepareSlides: (id: string) => request<Analysis>(`/analyses/${id}/slides`, { method: 'POST' }),
+
+  /** Besoin décrit en une phrase → consigne précise, nom et plan proposés par le modèle (à relire). */
+  prepareCustom: (params: { request: string; model_id: string; language: 'fr' | 'en'; document_ids: string[] }) =>
+    request<CustomSpec>('/custom/prepare', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    }),
+
+  listTemplates: () => request<AnalysisTemplate[]>('/templates'),
+
+  saveTemplate: (tpl: CustomSpec & { level: AnalysisLevel }, id?: string) =>
+    request<AnalysisTemplate>(id ? `/templates/${id}` : '/templates', {
+      method: id ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(tpl),
+    }),
+
+  async deleteTemplate(id: string): Promise<void> {
+    const res = await fetch(`${API_BASE}/templates/${id}`, { method: 'DELETE' }).catch(() => null);
+    if (!res || !res.ok) throw new Error('Impossible de supprimer ce modèle d’analyse.');
+  },
 
   exportUrl: (id: string, format: 'md' | 'docx' | 'pdf' | 'html' | 'pptx', annex = true) =>
     `${API_BASE}/analyses/${id}/export?format=${format}${annex ? '' : '&annex=false'}`,
