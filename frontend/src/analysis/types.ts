@@ -1,4 +1,32 @@
-export type AnalysisMode = 'global' | 'transcript' | 'notes' | 'flow';
+export type AnalysisMode = 'global' | 'transcript' | 'notes' | 'flow' | 'compare' | 'custom';
+
+/** Partie du plan de sortie d'une analyse personnalisée (un thème de la synthèse). */
+export interface PlanPart {
+  title: string;
+  scope: string;
+}
+
+export type CustomTone = 'neutre' | 'formel' | 'pedagogique' | 'direct';
+
+/** Consigne d'une analyse personnalisée : besoin décrit, consigne reformulée, plan, ton, rubrique finale. */
+export interface CustomSpec {
+  name: string;
+  request: string;
+  instruction: string;
+  plan: PlanPart[];
+  tone: CustomTone;
+  /** Intitulé de la rubrique finale (« Points à vérifier ») ; vide = pas de rubrique. */
+  actions_label: string;
+  template_id?: string;
+}
+
+/** Modèle d'analyse enregistré : une consigne réutilisable, avec son niveau de détail. */
+export interface AnalysisTemplate extends CustomSpec {
+  id: string;
+  level: AnalysisLevel;
+  created_at: string;
+  updated_at: string;
+}
 export type AnalysisLevel = 'synth' | 'detail' | 'deep';
 export type AnalysisStatus = 'running' | 'done' | 'failed' | 'cancelled';
 
@@ -107,6 +135,14 @@ export interface ActionItem {
   theme: number | null;
 }
 
+/** Mode Comparaison : écart entre documents, avec ce que dit chacun. */
+export interface Contradiction {
+  kind: 'Contradiction' | 'Modification' | 'Absence';
+  title: string;
+  body: string;
+  sides: { document: string; location: string; says: string; found?: boolean }[];
+}
+
 export interface SourceCount {
   document: string;
   citations: number;
@@ -118,6 +154,7 @@ export interface Coverage {
   items: number;
   unassigned: number;
   recovered: number; // éléments non repris par la rédaction, rajoutés tels qu'extraits
+  off_topic?: boolean; // analyse personnalisée : les éléments sans partie sont hors sujet, donc écartés
   short?: boolean; // synthèse courte : longueur bornée, le détail complet en annexe
 }
 
@@ -128,8 +165,10 @@ export interface ThemesResult {
   themes: Theme[];
   actions: ActionItem[];
   sources: SourceCount[];
-  stats: { themes: number; points: number; quotes: number; quotes_exact: number; actions: number };
+  stats: { themes: number; points: number; quotes: number; quotes_exact: number; actions: number; contradictions?: number };
   coverage?: Coverage | null;
+  /** Mode Comparaison : contradictions, modifications et absences entre documents. */
+  contradictions?: Contradiction[];
 }
 
 export interface JourneyPhase {
@@ -216,6 +255,8 @@ export interface Analysis {
   title: string;
   mode: AnalysisMode;
   mode_label: string;
+  /** Analyse personnalisée : sa consigne ; null pour les autres modes. */
+  custom?: CustomSpec | null;
   level: AnalysisLevel;
   level_label: string;
   model_id: string;

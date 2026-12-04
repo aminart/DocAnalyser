@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.services import analysis_service as svc
-from app.services import deepen_service, pptx_export, qa_service, slides_service
+from app.services import custom_service, deepen_service, pptx_export, qa_service, slides_service
 from app.services import store
 from app.services.export_service import markdown_to_docx, markdown_to_html, markdown_to_pdf
 from app.services.report_markdown import without_annex
@@ -18,9 +18,25 @@ from app.services.source_lookup import passage
 router = APIRouter(prefix="/api/v2", tags=["DocAnalyser"])
 
 
+class PlanPart(BaseModel):
+    title: str = Field(max_length=160)
+    scope: str = Field(default="", max_length=600)
+
+
+class CustomSpec(BaseModel):
+    """Consigne d'une analyse personnalisée (mode « custom »), ou d'un modèle d'analyse enregistré."""
+    name: str = Field(default="", max_length=120)
+    request: str = Field(default="", max_length=2000)
+    instruction: str = Field(default="", max_length=6000)
+    plan: list[PlanPart] = Field(default_factory=list, max_length=custom_service.MAX_PLAN_PARTS)
+    tone: Literal["neutre", "formel", "pedagogique", "direct"] = "neutre"
+    actions_label: str = Field(default="", max_length=80)
+    template_id: str = Field(default="", max_length=64)
+
+
 class AnalysisCreate(BaseModel):
     document_ids: list[str] = Field(min_length=1)
-    mode: Literal["global", "transcript", "notes", "flow"]
+    mode: Literal["global", "transcript", "notes", "flow", "compare", "custom"]
     level: Literal["synth", "detail", "deep"]
     model_id: str
     language: Literal["fr", "en"] = "fr"
@@ -31,6 +47,8 @@ class AnalysisCreate(BaseModel):
     vision_model_id: str = ""
     # Gros documents : False = synthèse courte (longueur bornée, détail en annexe) ; True = tout rédiger
     full_length: bool = False
+    # Analyse personnalisée : consigne, plan, ton et rubrique finale (obligatoire en mode « custom »)
+    custom: CustomSpec | None = None
 
 
 def _get(analysis_id: str) -> svc.Analysis:
@@ -98,6 +116,7 @@ async def create_analysis(payload: AnalysisCreate) -> dict:
         analysis = svc.create_analysis(
             payload.document_ids, payload.mode, payload.level, payload.model_id, payload.language, payload.cite,
             payload.sections, payload.vision_model_id, payload.full_length,
+            payload.custom.model_dump() if payload.custom else None,
         )
     except svc.AnalysisError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -270,3 +289,54 @@ async def export_analysis(analysis_id: str, format: Literal["md", "docx", "pdf",
         media_type=media,
         headers={"Content-Disposition": f'attachment; filename="{slug}.{format}"'},
     )
+
+
+# ---------------------------------------------------------------------------
+# Analyse personnalisée et modèles d'analyse
+# ---------------------------------------------------------------------------
+
+class CustomPrepare(BaseModel):
+    request: str = Field(min_length=1, max_length=2000)
+    model_id: str
+    language: Literal["fr", "en"] = "fr"
+    document_ids: list[str] = Field(default_factory=list)
+
+
+@router.post("/custom/prepare")
+async def prepare_custom(payload: CustomPrepare) -> dict:
+    """Le besoin décrit en une phrase devient une consigne précise, un nom et un plan de sortie, à relire."""
+    try:
+        return await custom_service.prepare(payload.request, payload.model_id, payload.language, payload.document_ids)
+    except svc.AnalysisError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class TemplateIn(CustomSpec):
+    level: Literal["synth", "detail", "deep"] = "detail"
+
+
+@router.get("/templates")
+async def list_templates() -> list[dict]:
+    return custom_service.list_templates()
+
+
+@router.post("/templates", status_code=201)
+async def create_template(payload: TemplateIn) -> dict:
+    try:
+        return custom_service.save_template(payload.model_dump())
+    except svc.AnalysisError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/templates/{template_id}")
+async def update_template(template_id: str, payload: TemplateIn) -> dict:
+    try:
+        return custom_service.save_template(payload.model_dump(), template_id)
+    except svc.AnalysisError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/templates/{template_id}", status_code=204)
+async def delete_template(template_id: str) -> Response:
+    custom_service.delete_template(template_id)
+    return Response(status_code=204)

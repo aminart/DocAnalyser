@@ -31,7 +31,7 @@ const lireImport = (): Import | null => {
   if (!m) return null;
   const p = new URLSearchParams(m[2] ?? '');
   const mode = p.get('mode');
-  return { id: m[1], mode: mode === 'global' || mode === 'transcript' || mode === 'notes' || mode === 'flow' ? mode : null, from: p.get('from') ?? '' };
+  return { id: m[1], mode: mode === 'global' || mode === 'transcript' || mode === 'notes' || mode === 'flow' || mode === 'compare' ? mode : null, from: p.get('from') ?? '' };
 };
 
 const go = (hash: string) => {

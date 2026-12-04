@@ -22,7 +22,7 @@ from typing import Any
 from app.core.config import settings
 from app.services import analysis_service as svc
 from app.services.parser_service import AnchoredTextBlock
-from app.services.prompts import FLOW_GRAPH_RULES, FLOW_LEVEL_GUIDANCE
+from app.services.prompts import CONTRADICTIONS_RULE, CONTRADICTIONS_SCHEMA, FLOW_GRAPH_RULES, FLOW_LEVEL_GUIDANCE
 
 logger = logging.getLogger("analyse")
 
@@ -338,7 +338,7 @@ async def _propose_themes(analysis: svc.Analysis, chain: list[svc.ModelSpec], ma
         task = ("Voici les sujets repérés dans les différentes parties d'un même corpus. Établis la liste des grands "
                 "thèmes de la synthèse : fusionne les sujets identiques ou très proches, mais ne perds aucun sujet. "
                 "Pour un corpus volumineux, prévois assez de thèmes pour que chacun reste lisible.")
-    prompt = "\n\n".join([svc.BASE_RULES, svc.MODE_GUIDANCE[analysis.mode], task, svc.COMPLETENESS_RULE,
+    prompt = "\n\n".join([svc.BASE_RULES, svc.guidance(analysis), task, svc.completeness_rule(analysis.mode),
                            _lang(analysis.language), THEMES_SCHEMA_SHORT])
     lines = [x for x in material.split("\n") if x.strip()]
     max_chars = min(budget_chars(chain[0], analysis.context_cap), THEMES_PART_CHARS)
@@ -442,6 +442,16 @@ async def _assign(analysis: svc.Analysis, chain: list[svc.ModelSpec], items: lis
             "Étapes, dans l'ordre :\n" + theme_list,
             'Schéma JSON attendu : {"assign": {"identifiant de l\'élément": numéro de l\'étape}}',
         ])
+    elif analysis.mode == "custom":
+        request = analysis.custom.get("instruction") or analysis.custom.get("request") or ""
+        prompt = "\n\n".join([
+            "Tu répartis des éléments extraits d'un corpus entre les parties d'une analyse demandée par l'utilisateur. "
+            "Chaque élément utile à cette analyse va dans la partie qui lui correspond le mieux ; 0 s'il ne sert pas "
+            "l'analyse demandée ou ne correspond à aucune partie. Réponds pour CHAQUE identifiant fourni.",
+            f"Analyse demandée : {request}",
+            "Parties :\n" + theme_list,
+            'Schéma JSON attendu : {"assign": {"identifiant de l\'élément": numéro de la partie}}',
+        ])
     else:
         prompt = "\n\n".join([
             "Tu répartis des éléments extraits d'un corpus entre des thèmes. Chaque élément va dans le thème qui lui "
@@ -502,10 +512,20 @@ async def _assign(analysis: svc.Analysis, chain: list[svc.ModelSpec], items: lis
 
 
 async def classify(analysis: svc.Analysis, chain: list[svc.ModelSpec], items: list[Item], topics: list[str]) -> tuple[str, list[dict[str, Any]], int]:
-    """Retourne (titre, thèmes avec leurs éléments, nombre d'éléments restés sans thème)."""
-    topic_text = "\n".join(f"- {t}" for t in topics) or "\n".join(i.line() for i in items[:200])
-    analysis.step_notes[2] = f"Choix des thèmes à partir de {len(topics) or len(items[:200])} sujets repérés"
-    title, themes = await _propose_themes(analysis, chain, topic_text, [])
+    """Retourne (titre, thèmes avec leurs éléments, nombre d'éléments restés sans thème).
+
+    Analyse personnalisée : les thèmes sont les parties du plan (s'il y en a un), aucun thème n'est ajouté, et les
+    éléments qui ne servent pas la demande sont écartés (au lieu d'aller dans « Autres points »).
+    """
+    custom = analysis.mode == "custom"
+    plan = (analysis.custom.get("plan") or []) if custom else []
+    if plan:
+        title = analysis.custom.get("name") or ""
+        themes = [{"title": p["title"], "scope": p.get("scope") or p["title"], "items": []} for p in plan]
+    else:
+        topic_text = "\n".join(f"- {t}" for t in topics) or "\n".join(i.line() for i in items[:200])
+        analysis.step_notes[2] = f"Choix des thèmes à partir de {len(topics) or len(items[:200])} sujets repérés"
+        title, themes = await _propose_themes(analysis, chain, topic_text, [])
     if not themes:
         raise svc.AnalysisError("Le modèle n'a identifié aucun thème exploitable.")
     analysis.preview += [t["title"] for t in themes]
@@ -522,7 +542,7 @@ async def classify(analysis: svc.Analysis, chain: list[svc.ModelSpec], items: li
                 placed[item_id] = num
         analysis.progress = min(59, 40 + 7 * (round_ + 1))
         leftovers = [i for i in items if i.id not in placed]
-        if len(leftovers) <= max(10, MAX_OTHER_SHARE * len(items)) or round_ == MAX_THEME_ROUNDS:
+        if custom or len(leftovers) <= max(10, MAX_OTHER_SHARE * len(items)) or round_ == MAX_THEME_ROUNDS:
             break
         # Trop d'éléments sans thème : de nouveaux thèmes sont dégagés à partir de ces éléments.
         try:
@@ -539,6 +559,8 @@ async def classify(analysis: svc.Analysis, chain: list[svc.ModelSpec], items: li
     for item_id, num in placed.items():
         themes[num - 1]["items"].append(by_id[item_id])
     leftovers = [i for i in items if i.id not in placed]
+    if leftovers and custom:  # hors du sujet demandé : écartés, leur nombre est indiqué dans la couverture
+        return title, [t for t in themes if t["items"]], len(leftovers)
     if leftovers:  # rien n'est perdu en silence
         themes.append({"title": OTHER_POINTS, "scope": OTHER_SCOPE, "items": leftovers})
     return title, [t for t in themes if t["items"]], len(leftovers)
@@ -615,7 +637,7 @@ def _theme_prompt(analysis: svc.Analysis, quota: int = 0) -> str:
     )
     return "\n\n".join([
         svc.BASE_RULES,
-        svc.MODE_GUIDANCE[analysis.mode],
+        svc.guidance(analysis),
         task,
         svc.short_theme_rule(quota, analysis.level) if quota else svc.LEVEL_GUIDANCE[analysis.level],
         "Indique les sources de chaque point." if analysis.cite else "Laisse « sources » vide ([]) pour chaque point.",
@@ -894,8 +916,54 @@ async def run_themes(analysis: svc.Analysis, chain: list[svc.ModelSpec], checker
     # Contrôle de couverture : les thèmes limités ont tout leur détail en annexe ; les autres sont vérifiés.
     recovered = add_uncovered_points(data, [i for t, q in zip(themes, quotas) if not q for i in t["items"]])
     data["coverage"] = {"batches": n_batches, "items": len(items), "unassigned": unassigned, "recovered": recovered,
-                        "short": short}
+                        "short": short, **({"off_topic": True} if analysis.mode == "custom" else {})}
+    if analysis.mode == "compare":
+        data["contradictions"] = await find_contradictions(analysis, chain, data["themes"])
     return data
+
+
+# ---------------------------------------------------------------------------
+# Mode Comparaison : écarts entre documents
+# ---------------------------------------------------------------------------
+
+CONTRADICTIONS_TASK = (
+    "Voici les thèmes, déjà rédigés, d'une comparaison entre plusieurs documents : chaque point indique ses sources "
+    "entre crochets. Relève les écarts entre documents qu'ils font apparaître."
+)
+
+
+def _theme_digest(theme: dict[str, Any]) -> str:
+    lines = [f"## {theme.get('title', '')}", svc._s(theme.get("summary"))]
+    lines += [_point_text(p) for p in theme.get("points") or [] if isinstance(p, dict)]
+    if svc._s(theme.get("nuance")):
+        lines.append(f"Écart signalé : {theme['nuance']}")
+    return "\n".join(x for x in lines if x)
+
+
+async def find_contradictions(analysis: svc.Analysis, chain: list[svc.ModelSpec],
+                              themes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Contradictions, modifications et absences entre documents, à partir des thèmes rédigés (gros documents).
+
+    Les thèmes rédigés sont bien plus courts que le corpus : ils tiennent en une ou quelques requêtes, quelle
+    que soit la taille des documents. Une partie sans réponse exploitable est laissée de côté.
+    """
+    prompt = "\n\n".join([
+        svc.BASE_RULES, svc.guidance(analysis), CONTRADICTIONS_TASK, CONTRADICTIONS_RULE,
+        _lang(analysis.language),
+        'Schéma JSON attendu :\n{"contradictions": ' + CONTRADICTIONS_SCHEMA + "}",
+    ])
+    digests = [_theme_digest(t) for t in themes]
+    groups = _group(digests, int(budget_chars(chain[0], analysis.context_cap) * 0.6))
+    analysis.step_notes[4] = "Repérage des contradictions et des écarts entre documents"
+    found: list[dict[str, Any]] = []
+    for g in groups:
+        try:
+            out = await _cached_call_json(analysis, chain, prompt, "\n\n".join(digests[i] for i in g))
+        except (svc.InvalidModelOutput, svc.ProviderUnavailable) as exc:
+            logger.warning("Contradictions non relevées pour %s thèmes (%s)", len(g), exc)
+            continue
+        found += [c for c in out.get("contradictions") or [] if isinstance(c, dict)]
+    return found
 
 
 # ---------------------------------------------------------------------------

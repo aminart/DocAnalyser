@@ -21,7 +21,7 @@ from pptx.util import Emu, Inches, Pt
 
 from app.services import slides_service
 from app.services.models import all_models
-from app.services.prompts import LEVEL_LABELS, MODE_LABELS
+from app.services.prompts import LEVEL_LABELS, mode_label
 
 if TYPE_CHECKING:
     from app.services.analysis_service import Analysis
@@ -263,11 +263,14 @@ class Deck:
         self.analysis = analysis
         self.r = analysis.result or {}
         self.labels = LABELS["en" if analysis.language == "en" else "fr"]
-        self.title = _plain(self.r.get("title") or analysis.title or MODE_LABELS[analysis.mode])
+        self.title = _plain(self.r.get("title") or analysis.title or mode_label(analysis.mode, getattr(analysis, 'custom', None)))
         self.prs = Presentation()
         _widescreen(self.prs)
         self.prs.core_properties.title = self.title
         self.prs.core_properties.author = "DocAnalyser"
+        # Analyse personnalisée : la rubrique finale porte le nom choisi dans la consigne
+        self.labels = {**self.labels, "actions": (getattr(analysis, 'custom', None) or {}).get("actions_label")
+                       or self.labels["actions"]}
 
     def slide(self, layout: int = LAYOUT_CONTENT):
         return self.prs.slides.add_slide(self.prs.slide_layouts[layout])
@@ -298,7 +301,7 @@ class Deck:
         _place(sub, Inches(1.1), Inches(4.25), Inches(11.2), Inches(1.4))
         spec = next((m for m in all_models() if m.id == (a.active_model_id or a.model_id)), None)
         lines = [
-            f"{MODE_LABELS[a.mode]} · {LEVEL_LABELS[a.level]} · {len(a.documents)} {self.labels['documents']}",
+            f"{mode_label(a.mode, getattr(a, 'custom', None))} · {LEVEL_LABELS[a.level]} · {len(a.documents)} {self.labels['documents']}",
             f"{a.created_at.astimezone():%d/%m/%Y} · {spec.name if spec else a.model_id.split(':', 1)[-1]}",
         ]
         stf = sub.text_frame
@@ -381,13 +384,14 @@ class Deck:
         notes.append(_sources_note(theme.get("points", []), self.labels["sources_notes"]))
         _notes(slide, "\n\n".join(n for n in notes if n))
 
-    def actions(self, actions: list[dict[str, Any]]) -> None:
+    def actions(self, actions: list[dict[str, Any]], label: str = "") -> None:
+        label = label or self.labels["actions"]
         per_slide = 4
         for start in range(0, len(actions), per_slide):
             chunk = actions[start:start + per_slide]
             slide = self.slide()
             more = f" ({start // per_slide + 1}/{-(-len(actions) // per_slide)})" if len(actions) > per_slide else ""
-            _title(slide, self.labels["actions"] + more)
+            _title(slide, label + more)
             tf = _body(slide)
             first = [True]
             for i, a in enumerate(chunk, start=start + 1):
@@ -530,10 +534,17 @@ def build(analysis: Analysis) -> bytes:
     deck.cover()
     if r.get("kind") == "themes":
         themes = r.get("themes", [])
-        deck.contents([t["title"] for t in themes] + ([deck.labels["actions"]] if r.get("actions") else []))
+        gaps = r.get("contradictions") or []
+        gaps_label = "Differences between documents" if analysis.language == "en" else "Écarts entre documents"
+        deck.contents([t["title"] for t in themes] + ([gaps_label] if gaps else [])
+                      + ([deck.labels["actions"]] if r.get("actions") else []))
         deck.brief(content["brief"])
         for i, (t, item) in enumerate(zip(themes, content["themes"]), start=1):
             deck.theme(i, t, item)
+        if gaps:  # mode Comparaison : une liste numérotée, comme les pistes d'action
+            deck.actions([{"title": f"[{c['kind']}] {c['title']}", "body": " · ".join(
+                f"{sd['document']} : {sd['says']}" for sd in c["sides"] if sd.get("says")) or c.get("body", "")}
+                for c in gaps], gaps_label)
         if r.get("actions"):
             deck.actions(r["actions"])
     else:
