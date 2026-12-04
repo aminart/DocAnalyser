@@ -2,7 +2,7 @@
 
 Importez vos documents, choisissez comment les lire, et laissez un modèle de langage en dégager les grands thèmes.
 
-Quatre modes d'analyse : **Synthèse globale**, **Synthèse de transcription**, **Synthèse de notes en vrac** et **Flux et parcours utilisateurs**, chacun en trois niveaux de détail (synthétique, détaillé, très détaillé).
+Six modes d'analyse : **Synthèse globale**, **Synthèse de transcription**, **Synthèse de notes en vrac**, **Flux et parcours utilisateurs**, **Comparaison de documents** (contradictions, modifications et absences entre versions ou sources) et **Analyse personnalisée** (votre besoin décrit en une phrase, transformé en consigne et en plan, enregistrable comme modèle d'analyse), chacun en trois niveaux de détail (synthétique, détaillé, très détaillé).
 
 Interface : design system commun **Night Navy** (le même que SpecGen et Audit ergonomique, paquet `night-navy` du dépôt [Design-system-](https://github.com/aminart/Design-system-)), en mode clair ou sombre : le bouton en haut à droite bascule, sinon le thème suit celui du système.
 
@@ -184,6 +184,31 @@ L'onglet **Questions** de l'écran de résultat interroge les documents de l'ana
 - **Sinon, recherche par mots-clés** (BM25, sans dépendance ni modèle d'embeddings) sur des passages d'une dizaine de lignes qui gardent leurs repères. Le modèle propose d'abord des synonymes de la question, pour retrouver les passages formulés autrement. Les meilleurs passages remplissent le budget.
 - **Réponses fidèles** : uniquement à partir des extraits, « Les documents ne permettent pas de répondre à cette question. » sinon, chaque affirmation suivie de sa source `[[document | repère]]`. Les sources s'ouvrent comme celles de la synthèse ; un repère introuvable est signalé.
 - **Questions de suivi** : les trois derniers échanges sont rappelés au modèle. Les questions sont enregistrées avec l'analyse dans l'historique.
+- **Plusieurs documents** : la moitié du budget est d'abord partagée entre les documents (les meilleurs passages de chacun), le reste va aux meilleurs passages tous documents confondus. Une question qui compare ou croise les documents voit ainsi chaque côté.
+
+### Analyse personnalisée
+
+Pour un besoin hors des modes prévus (« repérer les risques juridiques », « lister les engagements chiffrés et leurs
+échéances », « préparer les questions à poser au fournisseur ») :
+
+- **Consigne préparée par le modèle** : le besoin, écrit en une phrase, est reformulé par le modèle choisi en
+  consigne précise, avec un nom, un plan de sortie (3 à 8 parties) et, si la demande en appelle une, une rubrique
+  finale (« Points à vérifier »). Tout se modifie avant de lancer : consigne, parties (ajout, retrait, ordre), ton
+  (neutre, formel, pédagogique, direct), rubrique finale. On peut aussi écrire la consigne soi-même.
+- **Même pipeline que les autres modes** : envoi en un bloc ou analyse par lots pour les gros documents, réflexion
+  des modèles locaux coupée, réponse vide redemandée puis découpée. Par lots, les parties du plan remplacent le choix
+  des thèmes, et les éléments qui ne servent pas la consigne sont écartés (leur nombre est indiqué).
+- **Modèles d'analyse** : une consigne réussie s'enregistre (consigne, plan, ton, rubrique finale et niveau de
+  détail) et se recharge depuis « Partir d'un modèle enregistré ». Aucun modèle n'est fourni d'office. Fichier
+  `modeles_analyse.json` du dossier de données.
+
+### Comparaison de documents
+
+Pour des versions successives d'un même document, ou plusieurs sources sur un même sujet (au moins deux documents) :
+les thèmes sont les points de comparaison, chaque point dit ce qu'affirme chaque document, et la rubrique **Écarts
+entre documents** liste les contradictions, les modifications d'une version à l'autre et les points passés sous
+silence par un document, avec ce que dit chacun et son repère. L'ordre d'import sert de chronologie pour des
+versions. Sur les gros documents, les écarts sont relevés à partir des thèmes rédigés.
 
 ### Approfondir un thème
 
@@ -233,7 +258,9 @@ La CI GitHub lance les trois : tests backend, tests de l'interface, tests de bou
 - `GET /health` : état et version de l'application (contrat du portail)
 - `GET /api/v2/models` : modèles déclarés et leur disponibilité
 - `POST /api/v2/documents` : import et lecture d'un fichier (PDF, DOCX, PPTX, XLSX, CSV, TXT, MD, VTT/SRT, HTML, MAPLINE)
-- `POST /api/v2/analyses` puis `GET /api/v2/analyses/{id}` : analyse en 5 étapes avec aperçu des thèmes en direct
+- `POST /api/v2/analyses` puis `GET /api/v2/analyses/{id}` : analyse en 5 étapes avec aperçu des thèmes en direct (`mode` : global, transcript, notes, flow, compare ou custom ; `custom` : consigne de l'analyse personnalisée)
+- `POST /api/v2/custom/prepare` : besoin décrit en une phrase → consigne, nom, plan et rubrique finale proposés par le modèle
+- `GET|POST /api/v2/templates`, `PUT|DELETE /api/v2/templates/{id}` : modèles d'analyse enregistrés
 - `GET /api/v2/analyses` : historique
 - `POST /api/v2/analyses/{id}/cancel` : annulation
 - `DELETE /api/v2/analyses/{id}` : suppression (avec les documents qui ne servent plus)

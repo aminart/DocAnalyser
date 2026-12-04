@@ -9,6 +9,30 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 - Publication automatique : fusionner sur `main` une PR qui change de version (`scripts/bump_version.py`) crée le
   tag, la release (notes tirées du CHANGELOG) et y joint les fichiers de l'app. Les autres PR ne publient rien.
+## [2.15.0] — 2026-12-03
+
+### Ajouté
+
+- Mode « Analyse personnalisée », pour les besoins hors des quatre modes prévus : le besoin, décrit en une phrase,
+  est reformulé par le modèle choisi en consigne précise, avec un nom, un plan de sortie et, si la demande en
+  appelle une, une rubrique finale (« Points à vérifier », « Questions à poser »). Consigne, parties du plan (ajout,
+  retrait, ordre), ton et rubrique se modifient avant de lancer ; la consigne peut aussi s'écrire à la main.
+  L'analyse suit le même pipeline que les autres modes, gros documents et modèles locaux compris : par lots, les
+  parties du plan remplacent le choix des thèmes et les éléments sans rapport avec la consigne sont écartés.
+  `POST /api/v2/custom/prepare`, champ `custom` de `POST /api/v2/analyses`.
+- Modèles d'analyse : une consigne s'enregistre (consigne, plan, ton, rubrique finale, niveau de détail) et se
+  recharge depuis « Partir d'un modèle enregistré », se met à jour ou se supprime. Aucun modèle n'est fourni
+  d'office. `GET|POST /api/v2/templates`, `PUT|DELETE /api/v2/templates/{id}`.
+- Mode « Comparaison de documents » (au moins deux documents) : thèmes par point de comparaison, ce que dit chaque
+  document, et rubrique « Écarts entre documents » (contradictions, modifications d'une version à l'autre, absences),
+  avec ce qu'affirme chaque document et son repère vérifiable. L'ordre d'import sert de chronologie pour des
+  versions. Écarts repris dans les exports Markdown, Word, PDF, page web et PowerPoint.
+
+### Modifié
+
+- Questions sur plusieurs documents : la recherche partage d'abord le budget entre les documents, pour qu'une
+  question qui compare ou croise les sources voie chacune d'elles, et non seulement celle qui emploie le plus les
+  mots de la question.
 
 ## [2.14.0] — 2026-11-30
 
