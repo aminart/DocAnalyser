@@ -11,3 +11,4 @@ openpyxl==3.1.5
 python-pptx==1.0.2
 fpdf2==2.8.9
 cryptography>=42
+studiodock-contrat @ https://github.com/aminart/StudioDock/archive/bc984390adca69f01c17420b04f02b8fd9885333.zip#subdirectory=contrat  # module studiodock_ia, partagé par la suite (mis à jour par le workflow « Mises à jour de la suite »)
