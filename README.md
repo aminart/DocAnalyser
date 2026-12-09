@@ -199,8 +199,15 @@ Pour un besoin hors des modes prévus (« repérer les risques juridiques », «
   des modèles locaux coupée, réponse vide redemandée puis découpée. Par lots, les parties du plan remplacent le choix
   des thèmes, et les éléments qui ne servent pas la consigne sont écartés (leur nombre est indiqué).
 - **Modèles d'analyse** : une consigne réussie s'enregistre (consigne, plan, ton, rubrique finale et niveau de
-  détail) et se recharge depuis « Partir d'un modèle enregistré ». Aucun modèle n'est fourni d'office. Fichier
-  `modeles_analyse.json` du dossier de données.
+  détail) et se recharge depuis « Partir d'un modèle enregistré ». Aucun modèle n'est fourni d'office. Chaque
+  modèle peut avoir une catégorie (la liste est rangée par catégorie, avec une recherche au-delà de huit modèles),
+  une description et un auteur. Un fichier par modèle, `modeles_analyse/<id>.docanalyse.json` dans le dossier de
+  données ; l'ancien fichier unique `modeles_analyse.json` est repris tout seul.
+- **Partager des modèles** : « Exporter » donne le fichier `.docanalyse.json` d'un modèle, « Tout exporter » les
+  réunit en un seul fichier ; « Importer un modèle » les ajoute sur un autre poste. Chaque mise à jour d'un modèle
+  augmente sa `version` : à l'import, un modèle déjà présent n'est remplacé que par une version plus récente, et un
+  modèle différent du même nom est importé sous « Nom (2) ». Le champ `format` du fichier ne change que si une
+  ancienne version de l'app ne peut plus le lire : elle refuse alors l'import au lieu de mal le lire.
 
 ### Comparaison de documents
 
@@ -261,6 +268,7 @@ La CI GitHub lance les trois : tests backend, tests de l'interface, tests de bou
 - `POST /api/v2/analyses` puis `GET /api/v2/analyses/{id}` : analyse en 5 étapes avec aperçu des thèmes en direct (`mode` : global, transcript, notes, flow, compare ou custom ; `custom` : consigne de l'analyse personnalisée)
 - `POST /api/v2/custom/prepare` : besoin décrit en une phrase → consigne, nom, plan et rubrique finale proposés par le modèle
 - `GET|POST /api/v2/templates`, `PUT|DELETE /api/v2/templates/{id}` : modèles d'analyse enregistrés
+- `GET /api/v2/templates/{id}/export`, `GET /api/v2/templates/export`, `POST /api/v2/templates/import` : partage des modèles d'analyse (fichiers `.docanalyse.json`)
 - `GET /api/v2/analyses` : historique
 - `POST /api/v2/analyses/{id}/cancel` : annulation
 - `DELETE /api/v2/analyses/{id}` : suppression (avec les documents qui ne servent plus)

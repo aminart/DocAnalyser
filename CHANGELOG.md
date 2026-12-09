@@ -5,8 +5,19 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ## [Non publié]
 
+### Ajouté
+
+- Modèles d'analyse partageables : chaque modèle s'exporte en fichier `.docanalyse.json` (ou tous en un seul) et
+  s'importe sur un autre poste. Une catégorie, une description et un auteur les rangent : la liste est groupée par
+  catégorie, avec une recherche au-delà de huit modèles. Chaque mise à jour augmente la `version` du modèle ; à
+  l'import, seule une version plus récente remplace un modèle déjà présent. `GET /api/v2/templates/{id}/export`,
+  `GET /api/v2/templates/export`, `POST /api/v2/templates/import`.
+
 ### Modifié
 
+- Les modèles d'analyse sont gardés un par fichier (`modeles_analyse/<id>.docanalyse.json`), au format d'échange
+  versionné (`format`, `version`). L'ancien `modeles_analyse.json` est repris automatiquement puis renommé en
+  `modeles_analyse.json.ancien`.
 - `studiodock_ia` n'est plus copié dans l'app : il vient du paquet partagé `studiodock-contrat` (Studio Dock),
   ce qui apporte `transcription()` et `intervenants()`. Workflow « Mises à jour de la suite » : chaque jour, PR
   automatique si Night Navy ou ce contrat ont une nouvelle version (tests passés, sans changement de version).

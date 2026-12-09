@@ -248,4 +248,92 @@ def test_modeles_d_analyse_crud(client):
     assert [t["name"] for t in client.get("/api/v2/templates").json()] == ["Risques (v2)"]
     assert client.delete(f"/api/v2/templates/{tpl['id']}").status_code == 204
     assert client.get("/api/v2/templates").json() == []
-    assert custom_service._file().exists()
+    assert custom_service._dir().is_dir()
+
+
+def _vider_modeles():
+    import shutil
+    shutil.rmtree(custom_service._dir(), ignore_errors=True)
+
+
+def test_modele_un_fichier_versionne_par_modele(client):
+    _vider_modeles()
+    tpl = client.post("/api/v2/templates", json={**CUSTOM, "category": "Juridique", "description": "Contrats",
+                                                 "author": "Albane"}).json()
+    assert tpl["version"] == 1 and tpl["category"] == "Juridique"
+    fichier = custom_service._path(tpl["id"])
+    stocke = json.loads(fichier.read_text(encoding="utf-8"))
+    assert stocke["format"] == custom_service.FORMAT and stocke["app"] == "DocAnalyser"
+    assert stocke["name"] == "Risques juridiques" and stocke["author"] == "Albane"
+    r = client.put(f"/api/v2/templates/{tpl['id']}", json={**CUSTOM, "category": "Juridique"})
+    assert r.json()["version"] == 2 and r.json()["created_at"] == tpl["created_at"]
+    # Rangement : par catégorie, les modèles sans catégorie à la fin
+    client.post("/api/v2/templates", json={**CUSTOM, "name": "A sans catégorie"})
+    client.post("/api/v2/templates", json={**CUSTOM, "name": "Zeta", "category": "Achats"})
+    assert [t["name"] for t in client.get("/api/v2/templates").json()] == ["Zeta", "Risques juridiques", "A sans catégorie"]
+    # Champ inconnu (ajouté par une version future) : ignoré ; format plus récent : fichier ignoré, sans bloquer
+    (custom_service._dir() / f"futur{custom_service.SUFFIX}").write_text(
+        json.dumps({**CUSTOM, "id": "futur", "format": 99}), encoding="utf-8")
+    stocke["nouveau_champ"] = "x"
+    fichier.write_text(json.dumps(stocke), encoding="utf-8")
+    (custom_service._dir() / f"abime{custom_service.SUFFIX}").write_text("{pas du json", encoding="utf-8")
+    noms = [t["name"] for t in client.get("/api/v2/templates").json()]
+    assert noms == ["Zeta", "Risques juridiques", "A sans catégorie"]
+    _vider_modeles()
+
+
+def test_reprise_du_fichier_unique_des_versions_2_15(client):
+    _vider_modeles()
+    ancien = custom_service._legacy_file()
+    ancien.write_text(json.dumps({"templates": [
+        {"id": "ancien-1", **CUSTOM, "level": "deep", "created_at": "2026-12-03T10:00:00+00:00",
+         "updated_at": "2026-12-03T10:00:00+00:00"},
+        {"id": "ancien-2", "name": "", "instruction": ""},  # incomplet : écarté
+    ]}), encoding="utf-8")
+    templates = client.get("/api/v2/templates").json()
+    assert [(t["id"], t["version"], t["level"], t["category"]) for t in templates] == [("ancien-1", 1, "deep", "")]
+    assert not ancien.exists() and ancien.with_name(ancien.name + ".ancien").exists()
+    ancien.with_name(ancien.name + ".ancien").unlink()
+    _vider_modeles()
+
+
+def test_export_et_import_de_modeles(client):
+    _vider_modeles()
+    tpl = client.post("/api/v2/templates", json={**CUSTOM, "category": "Juridique"}).json()
+    r = client.get(f"/api/v2/templates/{tpl['id']}/export")
+    assert r.status_code == 200
+    assert 'filename="Risques_juridiques.docanalyse.json"' in r.headers["content-disposition"]
+    exporte = r.content
+    assert client.get("/api/v2/templates/inconnu/export").status_code == 404
+
+    def importer(contenu: bytes):
+        return client.post("/api/v2/templates/import", files={"file": ("m.docanalyse.json", contenu, "application/json")})
+
+    # Même modèle, même version : rien ne change
+    r = importer(exporte)
+    assert r.status_code == 200 and r.json()["unchanged"] == ["Risques juridiques"] and not r.json()["added"]
+    # Version plus récente (mise à jour faite par un collègue) : remplace
+    plus_recent = {**json.loads(exporte), "version": 5, "instruction": "Nouvelle consigne."}
+    r = importer(json.dumps(plus_recent).encode())
+    assert r.json()["updated"] == ["Risques juridiques"]
+    assert client.get("/api/v2/templates").json()[0]["instruction"] == "Nouvelle consigne."
+    # Autre modèle du même nom : importé sous « Nom (2) »
+    autre = {**json.loads(exporte), "id": "autre-modele"}
+    assert importer(json.dumps(autre).encode()).json()["added"] == ["Risques juridiques (2)"]
+    # Export complet, réimporté sur un poste vide
+    complet = client.get("/api/v2/templates/export")
+    assert 'filename="modeles_analyse.docanalyse.json"' in complet.headers["content-disposition"]
+    _vider_modeles()
+    r = importer(complet.content)
+    assert sorted(r.json()["added"]) == ["Risques juridiques", "Risques juridiques (2)"]
+    assert len(r.json()["templates"]) == 2
+    # Fichiers refusés
+    assert importer(b"pas du json").status_code == 400
+    assert importer(json.dumps({"name": "Sans consigne"}).encode()).status_code == 400
+    r = importer(json.dumps({**CUSTOM, "format": 99}).encode())
+    assert r.status_code == 400 and "plus récente" in r.json()["detail"]
+    # Identifiant dangereux : remplacé, le fichier reste dans le dossier des modèles
+    r = importer(json.dumps({**CUSTOM, "name": "Piège", "id": "../../evil"}).encode())
+    assert r.status_code == 200
+    assert all(p.parent == custom_service._dir() for p in custom_service._dir().iterdir())
+    _vider_modeles()

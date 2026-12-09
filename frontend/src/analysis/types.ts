@@ -20,9 +20,17 @@ export interface CustomSpec {
   template_id?: string;
 }
 
+/** Classement et partage d'un modèle d'analyse (facultatifs). */
+export interface TemplateMeta {
+  category: string;
+  description: string;
+  author: string;
+}
 /** Modèle d'analyse enregistré : une consigne réutilisable, avec son niveau de détail. */
-export interface AnalysisTemplate extends CustomSpec {
+export interface AnalysisTemplate extends CustomSpec, TemplateMeta {
   id: string;
+  /** Nombre de mises à jour (1 à la création) : à l'import, la version la plus récente l'emporte. */
+  version: number;
   level: AnalysisLevel;
   created_at: string;
   updated_at: string;
@@ -375,4 +383,13 @@ export interface ConnectionForm {
   api_key: string | null;
   models: string[];
   context_tokens: number | null;
+}
+
+/** Résultat de l'import d'un fichier .docanalyse.json (noms des modèles). */
+export interface TemplateImport {
+  added: string[];
+  updated: string[];
+  unchanged: string[];
+  errors: number;
+  templates: AnalysisTemplate[];
 }

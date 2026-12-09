@@ -313,11 +313,49 @@ async def prepare_custom(payload: CustomPrepare) -> dict:
 
 class TemplateIn(CustomSpec):
     level: Literal["synth", "detail", "deep"] = "detail"
+    description: str = Field(default="", max_length=300)
+    category: str = Field(default="", max_length=60)
+    author: str = Field(default="", max_length=80)
+
+
+MAX_TEMPLATE_FILE = 2 * 1024 * 1024
+
+
+def _template_file(name: str, content: bytes) -> Response:
+    return Response(content=content, media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.get("/templates")
 async def list_templates() -> list[dict]:
     return custom_service.list_templates()
+
+
+@router.get("/templates/export")
+async def export_templates() -> Response:
+    """Tous les modèles d'analyse dans un seul fichier, à réimporter ailleurs."""
+    return _template_file(*custom_service.export_all())
+
+
+@router.post("/templates/import")
+async def import_templates(file: UploadFile = File(...)) -> dict:
+    """Fichier .docanalyse.json : un modèle, ou plusieurs (export complet). La version la plus récente l'emporte."""
+    content = await file.read(MAX_TEMPLATE_FILE + 1)
+    if len(content) > MAX_TEMPLATE_FILE:
+        raise HTTPException(status_code=413, detail="Ce fichier est trop gros pour un modèle d'analyse.")
+    try:
+        result = custom_service.import_templates(content)
+    except svc.AnalysisError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {**result, "templates": custom_service.list_templates()}
+
+
+@router.get("/templates/{template_id}/export")
+async def export_template(template_id: str) -> Response:
+    exported = custom_service.export_one(template_id)
+    if exported is None:
+        raise HTTPException(status_code=404, detail="Ce modèle d'analyse n'existe plus.")
+    return _template_file(*exported)
 
 
 @router.post("/templates", status_code=201)
