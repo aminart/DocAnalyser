@@ -200,7 +200,8 @@ Pour un besoin hors des modes prévus (« repérer les risques juridiques », «
   des thèmes, et les éléments qui ne servent pas la consigne sont écartés (leur nombre est indiqué).
 - **Modèles d'analyse** : une consigne réussie s'enregistre (consigne, plan, ton, rubrique finale et niveau de
   détail) et se recharge depuis « Partir d'un modèle enregistré ». Aucun modèle n'est fourni d'office. Chaque
-  modèle peut avoir une catégorie (la liste est rangée par catégorie, avec une recherche au-delà de huit modèles),
+  modèle peut avoir une catégorie (les modèles s'affichent en cartes rangées par catégorie, avec des filtres par
+  catégorie et une recherche au-delà de six modèles),
   une description et un auteur. Un fichier par modèle, `modeles_analyse/<id>.docanalyse.json` dans le dossier de
   données ; l'ancien fichier unique `modeles_analyse.json` est repris tout seul.
 - **Partager des modèles** : « Exporter » donne le fichier `.docanalyse.json` d'un modèle, « Tout exporter » les
