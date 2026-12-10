@@ -104,7 +104,7 @@ describe('Analyse personnalisée', () => {
     expect(screen.getByRole('button', { name: 'Mettre à jour le modèle « Engagements chiffrés »' })).toBeTruthy();
     // La liste se replie en un résumé du modèle choisi
     expect(screen.getByRole('region', { name: 'Modèle utilisé : Engagements chiffrés' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Ne pas utiliser de modèle : nouvelle consigne' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ne pas utiliser de modèle' }));
     expect(screen.queryByDisplayValue('Liste les engagements.')).toBeNull();
     expect(screen.getByRole('button', { name: /Engagements chiffrés/ })).toBeTruthy();
   });
@@ -128,7 +128,7 @@ describe('Analyse personnalisée', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Juridique', pressed: false }));
     expect(screen.queryByRole('button', { name: /Engagements chiffrés/ })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /Risques.*Pour les contrats.*par Albane · version 3/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Risques.*Pour les contrats.*Albane · v3/ }));
     expect(screen.getByRole('link', { name: 'Exporter' }).getAttribute('href')).toBe('/api/v2/templates/t2/export');
     expect(screen.getByDisplayValue('Juridique')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour le modèle « Risques »' }));
@@ -140,7 +140,7 @@ describe('Analyse personnalisée', () => {
     const input = container.querySelector('input[type="file"][accept=".json,application/json"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [file] } });
     expect(await screen.findByText('Import : 1 modèle ajouté, 1 mis à jour.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Changer de modèle' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Changer' }));
     expect(chips()).toEqual(['Toutes', 'Achats', 'Juridique', 'Sans catégorie']);
   });
 });

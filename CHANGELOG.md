@@ -15,10 +15,10 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ### Modifié
 
-- Choix d'un modèle d'analyse plus clair : le menu déroulant devient une liste de cartes (nom, description, nombre
-  de parties, niveau de détail, auteur), groupées par catégorie, avec des filtres par catégorie et une recherche
-  au-delà de six modèles. Le modèle choisi se résume en une carte, avec « Changer de modèle », « Exporter » et
-  « Supprimer ».
+- Choix d'un modèle d'analyse plus clair et plus compact : le menu déroulant devient une liste d'une ligne par
+  modèle (nom, description, nombre de parties, niveau de détail, auteur), groupée par catégorie, avec des filtres
+  par catégorie et une recherche au-delà de six modèles. Le modèle choisi se résume en un bandeau d'une ligne,
+  avec « Changer », « Exporter » et « Supprimer ».
 - Les modèles d'analyse sont gardés un par fichier (`modeles_analyse/<id>.docanalyse.json`), au format d'échange
   versionné (`format`, `version`). L'ancien `modeles_analyse.json` est repris automatiquement puis renommé en
   `modeles_analyse.json.ancien`.
