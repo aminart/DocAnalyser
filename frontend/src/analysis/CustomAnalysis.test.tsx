@@ -16,6 +16,8 @@ vi.mock('./api', () => ({
     listTemplates: vi.fn(),
     saveTemplate: vi.fn(),
     deleteTemplate: vi.fn(),
+    importTemplates: vi.fn(),
+    templateExportUrl: (id?: string) => (id ? `/api/v2/templates/${id}/export` : '/api/v2/templates/export'),
   },
 }));
 
@@ -29,7 +31,7 @@ const model: ModelInfo = {
 const template: AnalysisTemplate = {
   id: 't1', name: 'Engagements chiffrés', request: 'lister les engagements chiffrés', instruction: 'Liste les engagements.',
   plan: [{ title: 'Montants', scope: '' }, { title: 'Échéances', scope: '' }], tone: 'direct', actions_label: '',
-  level: 'deep', created_at: '', updated_at: '',
+  level: 'deep', created_at: '', updated_at: '', version: 1, category: '', description: '', author: '',
 };
 
 afterEach(cleanup);
@@ -100,6 +102,36 @@ describe('Analyse personnalisée', () => {
     expect(screen.getByDisplayValue('Échéances')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Très détaillé/ }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('button', { name: 'Mettre à jour le modèle « Engagements chiffrés »' })).toBeTruthy();
+  });
+
+  it('range les modèles par catégorie, reprend leur classement et en importe d’autres', async () => {
+    const juridique = { ...template, id: 't2', name: 'Risques', category: 'Juridique', description: 'Pour les contrats', author: 'Albane', version: 3 };
+    api.listModels.mockResolvedValue([model]);
+    api.listTemplates.mockResolvedValue([template, juridique]);
+    api.saveTemplate.mockImplementation(async (tpl) => ({ ...juridique, ...tpl, version: 4 }) as AnalysisTemplate);
+    api.importTemplates.mockResolvedValue({
+      added: ['Achats'], updated: ['Risques'], unchanged: [], errors: 0,
+      templates: [template, juridique, { ...template, id: 't3', name: 'Achats', category: 'Achats' }],
+    });
+    const { container } = render(<ConfigScreen onLaunched={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Analyse personnalisée/ }));
+    const select = (await screen.findByLabelText('Partir d’un modèle enregistré')) as HTMLSelectElement;
+    expect([...select.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Juridique', 'Sans catégorie']);
+
+    fireEvent.change(select, { target: { value: 't2' } });
+    expect(screen.getByText(/Pour les contrats · par Albane · version 3/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Exporter' }).getAttribute('href')).toBe('/api/v2/templates/t2/export');
+    expect(screen.getByDisplayValue('Juridique')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour le modèle « Risques »' }));
+    await waitFor(() => expect(api.saveTemplate).toHaveBeenCalled());
+    expect(api.saveTemplate.mock.calls[0][0]).toMatchObject({ category: 'Juridique', description: 'Pour les contrats', author: 'Albane' });
+    expect(api.saveTemplate.mock.calls[0][1]).toBe('t2');
+
+    const file = new File(['{}'], 'modeles.docanalyse.json');
+    const input = container.querySelector('input[type="file"][accept=".json,application/json"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(await screen.findByText('Import : 1 modèle ajouté, 1 mis à jour.')).toBeTruthy();
+    expect([...select.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Achats', 'Juridique', 'Sans catégorie']);
   });
 });
 

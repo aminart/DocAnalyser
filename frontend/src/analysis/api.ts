@@ -1,6 +1,6 @@
 import {
   Analysis, AnalysisLevel, AnalysisTemplate, Question, AnalysisSummary, AnalysisMode, ConnectionForm, ConnectionsState,
-  ConnectionTest, CustomSpec, ModelInfo, SourcePassage, SourceRequest, UploadedDocument,
+  ConnectionTest, CustomSpec, ModelInfo, SourcePassage, SourceRequest, TemplateImport, TemplateMeta, UploadedDocument,
 } from './types';
 
 // Même origine : le backend sert l'interface (et Vite relaie /api en développement, voir vite.config.ts).
@@ -117,7 +117,7 @@ export const analysisApi = {
 
   listTemplates: () => request<AnalysisTemplate[]>('/templates'),
 
-  saveTemplate: (tpl: CustomSpec & { level: AnalysisLevel }, id?: string) =>
+  saveTemplate: (tpl: CustomSpec & TemplateMeta & { level: AnalysisLevel }, id?: string) =>
     request<AnalysisTemplate>(id ? `/templates/${id}` : '/templates', {
       method: id ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -128,6 +128,15 @@ export const analysisApi = {
     const res = await fetch(`${API_BASE}/templates/${id}`, { method: 'DELETE' }).catch(() => null);
     if (!res || !res.ok) throw new Error('Impossible de supprimer ce modèle d’analyse.');
   },
+
+  /** Fichier .docanalyse.json : un modèle, ou plusieurs (export complet). La version la plus récente l'emporte. */
+  importTemplates(file: File): Promise<TemplateImport> {
+    const form = new FormData();
+    form.append('file', file);
+    return request<TemplateImport>('/templates/import', { method: 'POST', body: form });
+  },
+
+  templateExportUrl: (id?: string) => (id ? `${API_BASE}/templates/${id}/export` : `${API_BASE}/templates/export`),
 
   exportUrl: (id: string, format: 'md' | 'docx' | 'pdf' | 'html' | 'pptx', annex = true) =>
     `${API_BASE}/analyses/${id}/export?format=${format}${annex ? '' : '&annex=false'}`,
