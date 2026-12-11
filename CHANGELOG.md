@@ -5,6 +5,8 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ## [Non publié]
 
+## [2.16.0] — 2026-12-11
+
 ### Ajouté
 
 - Modèles d'analyse partageables : chaque modèle s'exporte en fichier `.docanalyse.json` (ou tous en un seul) et
