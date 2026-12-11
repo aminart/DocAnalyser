@@ -96,30 +96,39 @@ describe('Analyse personnalisée', () => {
     api.listTemplates.mockResolvedValue([template]);
     render(<ConfigScreen onLaunched={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /Analyse personnalisée/ }));
-    const select = await screen.findByLabelText('Partir d’un modèle enregistré');
-    fireEvent.change(select, { target: { value: 't1' } });
+    const card = await screen.findByRole('button', { name: /Engagements chiffrés.*2 parties · Très détaillé/ });
+    fireEvent.click(card);
     expect(screen.getByDisplayValue('Liste les engagements.')).toBeTruthy();
     expect(screen.getByDisplayValue('Échéances')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Très détaillé/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: /Très détaillé/, pressed: true })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Mettre à jour le modèle « Engagements chiffrés »' })).toBeTruthy();
+    // La liste se replie en un résumé du modèle choisi
+    expect(screen.getByRole('region', { name: 'Modèle utilisé : Engagements chiffrés' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ne pas utiliser de modèle' }));
+    expect(screen.queryByDisplayValue('Liste les engagements.')).toBeNull();
+    expect(screen.getByRole('button', { name: /Engagements chiffrés/ })).toBeTruthy();
   });
 
-  it('range les modèles par catégorie, reprend leur classement et en importe d’autres', async () => {
+  it('filtre les modèles par catégorie, reprend leur classement et en importe d’autres', async () => {
     const juridique = { ...template, id: 't2', name: 'Risques', category: 'Juridique', description: 'Pour les contrats', author: 'Albane', version: 3 };
     api.listModels.mockResolvedValue([model]);
     api.listTemplates.mockResolvedValue([template, juridique]);
     api.saveTemplate.mockImplementation(async (tpl) => ({ ...juridique, ...tpl, version: 4 }) as AnalysisTemplate);
     api.importTemplates.mockResolvedValue({
       added: ['Achats'], updated: ['Risques'], unchanged: [], errors: 0,
-      templates: [template, juridique, { ...template, id: 't3', name: 'Achats', category: 'Achats' }],
+      templates: [template, juridique, { ...template, id: 't3', name: 'Questions fournisseur', category: 'Achats' }],
     });
     const { container } = render(<ConfigScreen onLaunched={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /Analyse personnalisée/ }));
-    const select = (await screen.findByLabelText('Partir d’un modèle enregistré')) as HTMLSelectElement;
-    expect([...select.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Juridique', 'Sans catégorie']);
+    await screen.findByRole('group', { name: 'Filtrer par catégorie' });
+    const chips = () =>
+      [...screen.getByRole('group', { name: 'Filtrer par catégorie' }).querySelectorAll('button')].map((b) => b.textContent);
+    expect(chips()).toEqual(['Toutes', 'Juridique', 'Sans catégorie']);
+    expect(screen.getByRole('heading', { name: 'Juridique' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Juridique', pressed: false }));
+    expect(screen.queryByRole('button', { name: /Engagements chiffrés/ })).toBeNull();
 
-    fireEvent.change(select, { target: { value: 't2' } });
-    expect(screen.getByText(/Pour les contrats · par Albane · version 3/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Risques.*Pour les contrats.*Albane · v3/ }));
     expect(screen.getByRole('link', { name: 'Exporter' }).getAttribute('href')).toBe('/api/v2/templates/t2/export');
     expect(screen.getByDisplayValue('Juridique')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Mettre à jour le modèle « Risques »' }));
@@ -131,7 +140,8 @@ describe('Analyse personnalisée', () => {
     const input = container.querySelector('input[type="file"][accept=".json,application/json"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [file] } });
     expect(await screen.findByText('Import : 1 modèle ajouté, 1 mis à jour.')).toBeTruthy();
-    expect([...select.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Achats', 'Juridique', 'Sans catégorie']);
+    fireEvent.click(screen.getByRole('button', { name: 'Changer' }));
+    expect(chips()).toEqual(['Toutes', 'Achats', 'Juridique', 'Sans catégorie']);
   });
 });
 
