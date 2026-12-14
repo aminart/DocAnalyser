@@ -5,6 +5,8 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ## [Non publié]
 
+## [2.17.0] — 2026-12-14
+
 ### Ajouté
 
 - Dossiers dans l'historique, pour ranger les analyses par thème ou par projet. Une colonne à gauche liste
