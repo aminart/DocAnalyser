@@ -112,6 +112,16 @@ export const analysisApi = {
       body: JSON.stringify({ folder_id: folderId }),
     }),
 
+  /** Archive (allège) l'analyse : documents d'origine supprimés, synthèse gardée. Ne se défait pas. */
+  archiveAnalysis: (id: string) =>
+    request<AnalysisSummary & { freed_bytes: number }>(`/analyses/${id}/archive`, { method: 'POST' }),
+
+  /** Place occupée par DocAnalyser sur le disque. */
+  storage: () => request<{ total_bytes: number }>('/storage'),
+
+  /** Après un nettoyage : la base rend au disque la place libérée. */
+  compactStorage: () => request<{ total_bytes: number }>('/storage/compact', { method: 'POST' }),
+
   getSource: (id: string, req: SourceRequest) =>
     request<SourcePassage>(`/analyses/${id}/source?${new URLSearchParams({ ...req })}`),
 

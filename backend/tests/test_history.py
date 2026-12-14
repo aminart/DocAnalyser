@@ -80,3 +80,42 @@ def test_dossiers_ranger_renommer_supprimer_sans_perdre_les_analyses(fixtures_di
     assert svc.ANALYSES[a.id].folder_id == ""  # l'analyse est gardée, sans dossier
     _restart()
     assert a.id in svc.ANALYSES and svc.ANALYSES[a.id].folder_id == "" and client.get("/api/v2/folders").json() == []
+
+
+def test_archiver_allege_l_analyse_et_garde_la_synthese(fixtures_dir):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app, base_url="http://127.0.0.1")
+    d1 = svc.store_document((fixtures_dir / "compte_rendu_6_sujets.txt").read_bytes(), "cr.txt")
+    d2 = svc.store_document((fixtures_dir / "entretiens_parcours.txt").read_bytes(), "parcours.txt")
+    now = datetime.now(timezone.utc)
+    a = svc.Analysis(id="h-arch", mode="global", level="detail", model_id="X:m", language="fr", cite=True,
+                     documents=[d1, d2], created_at=now, status="done", title="À archiver", markdown="# synthèse",
+                     result={"title": "À archiver", "themes": []})
+    autre = svc.Analysis(id="h-autre", mode="global", level="detail", model_id="X:m", language="fr", cite=True,
+                         documents=[d2], created_at=now, status="done", title="Autre")
+    for x in (a, autre):
+        svc.ANALYSES[x.id] = x
+        store.save_analysis(x)
+
+    avant = next(i for i in client.get("/api/v2/analyses").json() if i["id"] == a.id)
+    assert avant["archived"] is False and avant["size_bytes"] > 0
+    r = client.post(f"/api/v2/analyses/{a.id}/archive")
+    assert r.status_code == 200 and r.json()["archived"] is True and r.json()["freed_bytes"] > 0
+    assert r.json()["documents"] == ["cr.txt", "parcours.txt"] and r.json()["size_bytes"] < avant["size_bytes"]
+    assert d1.id not in svc.DOCUMENTS  # ne servait qu'à elle
+    assert d2.id in svc.DOCUMENTS  # sert encore à « h-autre »
+
+    assert client.post(f"/api/v2/analyses/{a.id}/questions", json={"question": "Quoi ?"}).status_code == 400
+    assert client.get(f"/api/v2/analyses/{a.id}/source", params={"document": "cr.txt"}).status_code == 410
+    assert client.post(f"/api/v2/analyses/{a.id}/retry").status_code in (400, 409)
+    assert client.post("/api/v2/storage/compact").json()["total_bytes"] > 0
+
+    _restart()
+    b = svc.ANALYSES[a.id]
+    assert b.archived and b.markdown == "# synthèse" and [d.name for d in b.documents] == ["cr.txt", "parcours.txt"]
+    assert client.get(f"/api/v2/analyses/{a.id}/export", params={"format": "md"}).status_code == 200
+
+    svc.delete_analysis(b)  # ne touche pas au document partagé
+    assert d2.id in svc.DOCUMENTS and "h-autre" in svc.ANALYSES

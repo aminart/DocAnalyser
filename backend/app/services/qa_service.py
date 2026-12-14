@@ -343,8 +343,8 @@ def ask(analysis: "Analysis", question: str) -> dict[str, Any]:
     question = question.strip()
     if not question:
         raise QuestionError("Posez une question.")
-    if not analysis.documents:
-        raise QuestionError("Les documents de cette analyse ne sont plus disponibles.")
+    if not analysis.documents or analysis.archived:
+        raise QuestionError("Les documents de cette analyse ne sont plus disponibles (analyse archivée).")
     if any(q["status"] == "running" for q in analysis.questions):
         raise QuestionBusy("Une réponse est déjà en cours de rédaction : attendez qu'elle se termine.")
     spec = svc.get_model(analysis.active_model_id or analysis.model_id)

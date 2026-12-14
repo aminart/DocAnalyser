@@ -245,6 +245,10 @@ export interface AnalysisSummary {
   created_at: string;
   /** Dossier de l'historique (thème, projet) ; null = sans dossier. */
   folder_id: string | null;
+  /** Archivée (allégée) : documents d'origine supprimés, synthèse et exports gardés. */
+  archived: boolean;
+  /** Place occupée sur le disque (fiche, documents d'origine, texte extrait, images), en octets. */
+  size_bytes: number;
 }
 
 /** Dossier de l'historique : une analyse est rangée dans un seul dossier, ou dans aucun. */
@@ -289,6 +293,8 @@ export interface Analysis {
   markdown: string;
   /** Texte exporté modifié à la main après l'analyse. */
   markdown_edited?: boolean;
+  /** Archivée (allégée) : plus de questions, de sources ni d'approfondissement. */
+  archived?: boolean;
   /** Modèle qui a lu les images des documents ; vide = texte seul. */
   vision_model_id?: string;
   /** Gros documents : tout rédigé plutôt qu'une synthèse courte. */

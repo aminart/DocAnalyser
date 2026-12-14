@@ -253,6 +253,29 @@ async def move_analysis(analysis_id: str, payload: FolderMove) -> dict:
     return analysis.summary()
 
 
+@router.post("/analyses/{analysis_id}/archive")
+async def archive_analysis(analysis_id: str) -> dict:
+    """Allège l'analyse : documents d'origine supprimés, synthèse et exports gardés. Ne se défait pas."""
+    analysis = _get(analysis_id)
+    try:
+        freed = svc.archive_analysis(analysis)
+    except svc.AnalysisError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {**analysis.summary(), "freed_bytes": freed}
+
+
+@router.get("/storage")
+async def storage() -> dict:
+    """Place occupée par DocAnalyser sur le disque."""
+    return {"total_bytes": svc.storage_bytes()}
+
+
+@router.post("/storage/compact")
+async def compact_storage() -> dict:
+    """À appeler après un nettoyage : la base rend au disque la place des fiches supprimées."""
+    return {"total_bytes": svc.compact_storage()}
+
+
 @router.delete("/analyses/{analysis_id}", status_code=204)
 async def delete_analysis(analysis_id: str) -> Response:
     """Supprime une analyse de l'historique, avec ses documents s'ils ne servent pas ailleurs."""
@@ -294,6 +317,8 @@ async def get_source(analysis_id: str, document: str = "", location: str = "", t
     Sans document (verbatim dont la source n'est pas précisée), on cherche dans tous les documents de l'analyse.
     """
     analysis = _get(analysis_id)
+    if analysis.archived:
+        raise HTTPException(status_code=410, detail="Analyse archivée : ses documents d'origine ont été supprimés.")
     text = text[:2000]
     if not document:
         candidates = [(d, passage(d, "", text)) for d in analysis.documents]
