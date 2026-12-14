@@ -74,12 +74,17 @@ def delete_document(doc_id: str) -> None:
 _ANALYSIS_FIELDS = ("id", "mode", "level", "model_id", "language", "cite", "status", "progress", "step", "preview",
                     "title", "result", "markdown", "error", "active_model_id", "batched", "questions",
                     "markdown_edited", "vision_model_id", "error_settings", "deepening", "full_length", "slides", "custom",
-                    "folder_id")
+                    "folder_id", "archived")
 
 
 def save_analysis(a: "Analysis") -> None:
     data = {f: getattr(a, f) for f in _ANALYSIS_FIELDS}
-    data["document_ids"] = [d.id for d in a.documents]
+    if a.archived:  # documents supprimés : seuls leurs noms et tailles restent
+        data["document_ids"] = []
+        data["archived_docs"] = [{"name": d.name, "ext": d.ext, "size_bytes": d.size_bytes, "units": d.units,
+                                  "pages": d.pages} for d in a.documents]
+    else:
+        data["document_ids"] = [d.id for d in a.documents]
     data["step_notes"] = {str(k): v for k, v in a.step_notes.items()}
     _write("INSERT OR REPLACE INTO analyses VALUES (?, ?, ?)",
            (a.id, a.created_at.isoformat(), json.dumps(data, ensure_ascii=False)))
@@ -87,6 +92,36 @@ def save_analysis(a: "Analysis") -> None:
 
 def delete_analysis(analysis_id: str) -> None:
     _write("DELETE FROM analyses WHERE id = ?", (analysis_id,))
+
+
+# -- Place occupée ---------------------------------------------------------------
+
+def document_bytes(doc_id: str) -> int:
+    """Fichier d'origine sur le disque et texte extrait enregistré dans la base."""
+    with _lock:
+        row = _db().execute("SELECT length(data) FROM documents WHERE id = ?", (doc_id,)).fetchone()
+    size = row[0] if row else 0
+    for f in Path(settings.STORAGE_DIR).glob(f"v2_{doc_id}_*"):
+        try:
+            size += f.stat().st_size
+        except OSError:
+            pass
+    return size
+
+
+def analysis_bytes(analysis_id: str) -> int:
+    with _lock:
+        row = _db().execute("SELECT length(data) FROM analyses WHERE id = ?", (analysis_id,)).fetchone()
+    return row[0] if row else 0
+
+
+def vacuum() -> None:
+    """Rend au disque la place des lignes supprimées (la base SQLite ne rétrécit pas d'elle-même)."""
+    with _lock:
+        try:
+            _db().execute("VACUUM")
+        except sqlite3.Error:
+            pass
 
 
 # -- Dossiers de l'historique ---------------------------------------------------
@@ -128,6 +163,8 @@ def load_all() -> tuple[dict[str, "StoredDocument"], dict[str, "Analysis"]]:
     for an_id, created_at, raw in an_rows:
         d = json.loads(raw)
         docs = [documents[i] for i in d.pop("document_ids") if i in documents]
+        docs += [StoredDocument("", x["name"], x["ext"], x["size_bytes"], x["units"], x["pages"], [])
+                 for x in d.pop("archived_docs", [])]
         notes = {int(k): v for k, v in d.pop("step_notes", {}).items()}
         a = Analysis(documents=docs, created_at=datetime.fromisoformat(created_at), step_notes=notes, **d)
         if a.status == "running":  # le backend s'est arrêté pendant l'analyse

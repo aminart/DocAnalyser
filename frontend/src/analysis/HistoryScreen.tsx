@@ -13,6 +13,25 @@ const STATUS: Record<AnalysisStatus, [string, string, string]> = {
 /** Filtre de la colonne des dossiers : toutes les analyses, celles sans dossier, ou un dossier. */
 const ALL = '*';
 const NONE = '';
+const ARCHIVED = '~archivées';
+
+const DAY = 86_400_000;
+/** Sélections rapides du panneau « Nettoyer ». */
+const CLEAN_PICKS: [string, (it: AnalysisSummary, now: number) => boolean][] = [
+  ['Plus de 3 mois', (it, now) => now - Date.parse(it.created_at) > 91 * DAY],
+  ['Plus de 6 mois', (it, now) => now - Date.parse(it.created_at) > 182 * DAY],
+  ['Plus d’un an', (it, now) => now - Date.parse(it.created_at) > 365 * DAY],
+  ['Échouées ou annulées', (it) => it.status === 'failed' || it.status === 'cancelled'],
+  ['Archivées', (it) => it.archived],
+  ['Toutes celles affichées', () => true],
+];
+
+/** Taille lisible : 850 Ko, 12,4 Mo, 1,2 Go. */
+export const formatSize = (bytes: number) => {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
+  const [v, unit] = bytes < 1024 ** 3 ? [bytes / 1024 ** 2, 'Mo'] : [bytes / 1024 ** 3, 'Go'];
+  return `${v.toLocaleString('fr-FR', { maximumFractionDigits: v < 10 ? 1 : 0 })} ${unit}`;
+};
 
 const formatDateTime = (iso: string) =>
   new Date(iso).toLocaleString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -72,18 +91,29 @@ export const HistoryScreen: React.FC<{
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [confirmFolder, setConfirmFolder] = useState(false);
+  const [total, setTotal] = useState<number | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [cleaning, setCleaning] = useState(false);
+  const [bulk, setBulk] = useState<'archive' | 'delete' | null>(null);
+  const [archiving, setArchiving] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const fail = (e: unknown, fallback: string) => setError(e instanceof Error ? e.message : fallback);
 
   useEffect(() => {
     analysisApi.listAnalyses().then(setItems).catch((e: Error) => setError(e.message));
     analysisApi.listFolders().then(setFolders).catch(() => setFolders([]));
+    analysisApi.storage().then((s) => setTotal(s.total_bytes)).catch(() => setTotal(null));
   }, []);
 
   // Nombre d'analyses par dossier, recalculé à chaque déplacement ou suppression.
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
-    (items ?? []).forEach((it) => (c[it.folder_id ?? NONE] = (c[it.folder_id ?? NONE] ?? 0) + 1));
+    (items ?? []).forEach((it) => {
+      c[it.folder_id ?? NONE] = (c[it.folder_id ?? NONE] ?? 0) + 1;
+      if (it.archived) c[ARCHIVED] = (c[ARCHIVED] ?? 0) + 1;
+    });
     return c;
   }, [items]);
 
@@ -93,10 +123,65 @@ export const HistoryScreen: React.FC<{
     const q = fold(search.trim());
     return (items ?? []).filter(
       (it) =>
-        (filter === ALL || (it.folder_id ?? NONE) === filter) &&
+        (filter === ALL || (filter === ARCHIVED ? it.archived : (it.folder_id ?? NONE) === filter)) &&
         (!q || fold([it.title, it.mode_label, it.model_name, ...it.documents].join(' ')).includes(q)),
     );
   }, [items, filter, search]);
+
+  const picked = (items ?? []).filter((it) => selected.has(it.id));
+  const pickedBytes = picked.reduce((n, it) => n + it.size_bytes, 0);
+  const archivable = picked.filter((it) => !it.archived && it.status !== 'running');
+  const toggle = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const pick = (test: (it: AnalysisSummary, now: number) => boolean) => {
+    const now = Date.now();
+    setSelected(new Set(shown.filter((it) => test(it, now)).map((it) => it.id)));
+    setBulk(null);
+  };
+  const clearSelection = () => {
+    setSelected(new Set());
+    setBulk(null);
+  };
+
+  /** Archive ou supprime les analyses données, une par une, puis la base rend la place libérée. */
+  const runBulk = async (action: 'archive' | 'delete', list: AnalysisSummary[]) => {
+    setBusy(true);
+    setNotice(null);
+    let freed = 0;
+    let done = 0;
+    for (const it of list) {
+      try {
+        if (action === 'archive') {
+          const updated = await analysisApi.archiveAnalysis(it.id);
+          freed += updated.freed_bytes;
+          setItems((prev) => prev?.map((i) => (i.id === it.id ? { ...i, archived: true, size_bytes: updated.size_bytes } : i)) ?? null);
+        } else {
+          await analysisApi.deleteAnalysis(it.id);
+          freed += it.size_bytes;
+          setItems((prev) => prev?.filter((i) => i.id !== it.id) ?? null);
+          onDeleted(it.id);
+        }
+        done += 1;
+      } catch (e) {
+        fail(e, action === 'archive' ? 'Archivage impossible.' : 'Suppression impossible.');
+      }
+    }
+    const after = await analysisApi.compactStorage().catch(() => null);
+    if (after) setTotal(after.total_bytes);
+    if (done) {
+      const verb = action === 'archive' ? 'archivée' : 'supprimée';
+      setNotice(`${done} analyse${done > 1 ? 's' : ''} ${verb}${done > 1 ? 's' : ''} : environ ${formatSize(freed)} libérés.`);
+    }
+    setBusy(false);
+    setSelected(new Set());
+    setBulk(null);
+    setArchiving(null);
+    setConfirming(null);
+  };
 
   const choose = (f: string) => {
     setFilter(f);
@@ -104,17 +189,7 @@ export const HistoryScreen: React.FC<{
     setConfirmFolder(false);
   };
 
-  const remove = async (id: string) => {
-    try {
-      await analysisApi.deleteAnalysis(id);
-      setItems((prev) => prev?.filter((i) => i.id !== id) ?? null);
-      onDeleted(id);
-    } catch (e) {
-      fail(e, 'Suppression impossible.');
-    } finally {
-      setConfirming(null);
-    }
-  };
+  const remove = (id: string) => runBulk('delete', (items ?? []).filter((i) => i.id === id));
 
   const move = async (it: AnalysisSummary, folderId: string) => {
     try {
@@ -177,7 +252,8 @@ export const HistoryScreen: React.FC<{
     </button>
   );
 
-  const heading = filter === ALL ? 'Toutes les analyses' : filter === NONE ? 'Sans dossier' : current?.name ?? '';
+  const heading =
+    filter === ALL ? 'Toutes les analyses' : filter === NONE ? 'Sans dossier' : filter === ARCHIVED ? 'Archivées' : current?.name ?? '';
 
   return (
     <main className="mx-auto box-border max-w-[1240px] px-8 pb-[72px] pt-10">
@@ -185,8 +261,8 @@ export const HistoryScreen: React.FC<{
         <div className="flex flex-grow flex-col gap-1.5">
           <h1 className="nn-page-title">Historique</h1>
           <p className="m-0 text-base text-ink-muted">
-            Vos analyses enregistrées, rangées par dossier. Supprimer une analyse efface aussi ses documents s’ils ne
-            servent à aucune autre.
+            Vos analyses enregistrées, rangées par dossier.
+            {total !== null && <> Espace occupé : <strong className="font-semibold text-ink-body">{formatSize(total)}</strong>.</>}
           </p>
         </div>
         <button
@@ -211,6 +287,12 @@ export const HistoryScreen: React.FC<{
           {folderButton(NONE, 'Sans dossier', counts[NONE] ?? 0, true)}
           {folders.length > 0 && <div className="mx-3 my-1.5 border-t border-line" />}
           {folders.map((f) => folderButton(f.id, f.name, counts[f.id] ?? 0))}
+          {(counts[ARCHIVED] ?? 0) > 0 && (
+            <>
+              <div className="mx-3 my-1.5 border-t border-line" />
+              {folderButton(ARCHIVED, 'Archivées', counts[ARCHIVED] ?? 0, true)}
+            </>
+          )}
           <div className="mt-1.5 px-1">
             {creating ? (
               <NameField label="Nom du nouveau dossier" onSave={create} onCancel={() => setCreating(false)} />
@@ -242,15 +324,87 @@ export const HistoryScreen: React.FC<{
                 </button>
               </span>
             )}
+            <button
+              type="button"
+              aria-expanded={cleaning}
+              onClick={() => {
+                setCleaning((v) => !v);
+                if (cleaning) clearSelection();
+              }}
+              className={`${smallButton} ml-auto ${cleaning ? 'bg-surface-3' : ''}`}
+            >
+              Nettoyer
+            </button>
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Rechercher"
               aria-label="Rechercher une analyse"
-              className="ml-auto min-h-8 w-full max-w-[240px] rounded-full border border-line-strong bg-surface px-3 text-[13px] text-ink placeholder:text-ink-muted"
+              className="min-h-8 w-full max-w-[240px] rounded-full border border-line-strong bg-surface px-3 text-[13px] text-ink placeholder:text-ink-muted"
             />
           </div>
+
+          {cleaning && (
+            <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-sm">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-ink-body">Sélectionner :</span>
+                {CLEAN_PICKS.map(([label, test]) => (
+                  <button key={label} type="button" onClick={() => pick(test)} className="min-h-7 rounded-full border border-line-strong bg-surface px-2.5 text-[13px] text-ink hover:bg-bg">
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2" aria-live="polite">
+                <span className="flex-1 text-ink-body">
+                  {picked.length
+                    ? `${picked.length} analyse${picked.length > 1 ? 's' : ''} sélectionnée${picked.length > 1 ? 's' : ''} · ${formatSize(pickedBytes)}`
+                    : 'Cochez des analyses, ou utilisez une sélection rapide.'}
+                </span>
+                {picked.length > 0 && !bulk && (
+                  <>
+                    {archivable.length > 0 && (
+                      <button type="button" disabled={busy} onClick={() => setBulk('archive')} className={smallButton}>
+                        Archiver
+                      </button>
+                    )}
+                    <button type="button" disabled={busy} onClick={() => setBulk('delete')} className={`${smallButton} text-danger-text`}>
+                      Supprimer
+                    </button>
+                    <button type="button" onClick={clearSelection} className={smallLink}>
+                      Désélectionner
+                    </button>
+                  </>
+                )}
+              </div>
+              {bulk && (
+                <div role="alert" className="flex flex-wrap items-center gap-2 border-t border-line pt-2 text-ink-body">
+                  <span className="flex-1">
+                    {bulk === 'archive'
+                      ? `Archiver ${archivable.length} analyse${archivable.length > 1 ? 's' : ''} ? Leurs documents d’origine seront supprimés ; synthèses et exports restent. Cela ne se défait pas.`
+                      : `Supprimer définitivement ${picked.length} analyse${picked.length > 1 ? 's' : ''} (${formatSize(pickedBytes)}) ?`}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => runBulk(bulk, bulk === 'archive' ? archivable : picked)}
+                    className="min-h-8 rounded-lg border-none bg-[#9B2216] px-3 text-[13px] font-semibold text-white disabled:opacity-60"
+                  >
+                    {busy ? 'En cours…' : bulk === 'archive' ? 'Archiver' : 'Supprimer'}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => setBulk(null)} className={smallButton}>
+                    Annuler
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {notice && (
+            <p role="status" className="m-0 rounded-lg bg-success-soft px-3 py-2 text-sm text-success-text">
+              {notice}
+            </p>
+          )}
 
           {confirmFolder && current && (
             <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm text-ink-body">
@@ -278,6 +432,8 @@ export const HistoryScreen: React.FC<{
                   ? 'Aucune analyse ne correspond à cette recherche.'
                   : filter === NONE
                     ? 'Toutes vos analyses sont rangées.'
+                    : filter === ARCHIVED
+                      ? 'Aucune analyse archivée.'
                     : 'Ce dossier est vide : rangez-y une analyse avec son menu « Dossier ».'}
             </div>
           )}
@@ -287,7 +443,21 @@ export const HistoryScreen: React.FC<{
               {shown.map((it) => {
                 const [label, bg, fg] = STATUS[it.status];
                 return (
-                  <li key={it.id} className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-line px-4 py-2.5 last:border-b-0 hover:bg-bg">
+                  <li
+                    key={it.id}
+                    className={`flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-line px-4 py-2.5 last:border-b-0 ${
+                      selected.has(it.id) ? 'bg-accent-softer' : 'hover:bg-bg'
+                    }`}
+                  >
+                    {cleaning && (
+                      <input
+                        type="checkbox"
+                        checked={selected.has(it.id)}
+                        onChange={() => toggle(it.id)}
+                        aria-label={`Sélectionner l'analyse ${it.title}`}
+                        className="h-4 w-4 shrink-0 accent-[var(--nn-accent)]"
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={() => onOpen(it)}
@@ -300,10 +470,18 @@ export const HistoryScreen: React.FC<{
                             {label}
                           </span>
                         )}
+                        {it.archived && (
+                          <span
+                            className="shrink-0 rounded-full bg-surface-3 px-2 py-px text-[11px] font-semibold text-ink-muted"
+                            title="Documents d’origine supprimés : la synthèse et les exports restent."
+                          >
+                            Archivée
+                          </span>
+                        )}
                       </span>
                       <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-muted">
                         <span className="shrink-0">
-                          {formatDateTime(it.created_at)} · {it.mode_label} · {it.model_name} ·
+                          {formatDateTime(it.created_at)} · {it.mode_label} · {it.model_name} · {formatSize(it.size_bytes)} ·
                         </span>
                         {it.documents[0] && <FileBadge ext={extOf(it.documents[0])} size="sm" />}
                         <span className="min-w-0 truncate" title={it.documents.join('\n')}>
@@ -312,7 +490,24 @@ export const HistoryScreen: React.FC<{
                       </span>
                     </button>
                     <div className="flex shrink-0 items-center gap-1.5">
-                      {confirming === it.id ? (
+                      {archiving === it.id ? (
+                        <>
+                          <span className="max-w-[360px] text-[13px] text-ink-body">
+                            Supprimer ses documents d’origine pour libérer de la place ? La synthèse et les exports restent.
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => runBulk('archive', [it])}
+                            className="min-h-8 rounded-lg border-none bg-[#9B2216] px-3 text-[13px] font-semibold text-white"
+                          >
+                            Archiver
+                          </button>
+                          <button type="button" onClick={() => setArchiving(null)} className={smallButton}>
+                            Annuler
+                          </button>
+                        </>
+                      ) : confirming === it.id ? (
                         <>
                           <span className="text-[13px] text-ink-body">Supprimer définitivement ?</span>
                           <button
@@ -342,9 +537,26 @@ export const HistoryScreen: React.FC<{
                               </option>
                             ))}
                           </select>
+                          {!it.archived && it.status !== 'running' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirming(null);
+                                setArchiving(it.id);
+                              }}
+                              aria-label={`Archiver l'analyse ${it.title}`}
+                              title="Supprimer les documents d’origine, garder la synthèse"
+                              className={`${smallLink} text-ink-muted hover:text-ink`}
+                            >
+                              Archiver
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => setConfirming(it.id)}
+                            onClick={() => {
+                              setArchiving(null);
+                              setConfirming(it.id);
+                            }}
                             aria-label={`Supprimer l'analyse ${it.title}`}
                             title="Supprimer l'analyse"
                             className={`${smallLink} text-ink-muted hover:bg-danger-soft hover:text-danger-text`}

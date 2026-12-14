@@ -180,6 +180,13 @@ def load(ref: dict) -> bytes | None:
         return None
 
 
+def image_bytes(name: str) -> int:
+    try:
+        return (images_dir() / name).stat().st_size if name else 0
+    except OSError:
+        return 0
+
+
 def purge(referenced: set[str]) -> None:
     """Supprime les images qu'aucun document ne cite plus (appelé au démarrage)."""
     try:

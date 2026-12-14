@@ -12,14 +12,17 @@ vi.mock('./api', () => ({
     deleteFolder: vi.fn(),
     moveAnalysis: vi.fn(),
     deleteAnalysis: vi.fn(),
+    archiveAnalysis: vi.fn(),
+    storage: vi.fn(() => Promise.resolve({ total_bytes: 50 * 1024 * 1024 })),
+    compactStorage: vi.fn(() => Promise.resolve({ total_bytes: 40 * 1024 * 1024 })),
   },
 }));
 
 const api = vi.mocked(analysisApi);
 
-const item = (id: string, title: string, folder_id: string | null, documents = ['cr.docx']): AnalysisSummary => ({
-  id, title, folder_id, documents, status: 'done', mode: 'global', mode_label: 'Synthèse globale', level_label: 'Détaillé',
-  model_name: 'qwen', created_at: '2026-12-01T10:00:00Z',
+const item = (id: string, title: string, folder_id: string | null, documents = ['cr.docx'], extra: Partial<AnalysisSummary> = {}): AnalysisSummary => ({
+  id, title, folder_id, documents, archived: false, size_bytes: 3 * 1024 * 1024, status: 'done', mode: 'global', mode_label: 'Synthèse globale', level_label: 'Détaillé',
+  model_name: 'qwen', created_at: '2026-12-01T10:00:00Z', ...extra,
 });
 const rh: HistoryFolder = { id: 'f-rh', name: 'Projet RH', created_at: '2026-12-01T09:00:00Z', count: 1 };
 
@@ -83,5 +86,33 @@ describe('HistoryScreen', () => {
     fireEvent.submit(field);
     await waitFor(() => expect(api.saveFolder).toHaveBeenCalledWith('Clients'));
     expect(await screen.findByRole('heading', { name: 'Clients' })).toBeTruthy();
+  });
+
+  it('archive une analyse (documents supprimés, synthèse gardée) et nettoie les vieilles en lot', async () => {
+    const vieille = item('a1', 'Vieille analyse', null, ['old.pdf'], { created_at: '2025-01-10T10:00:00Z' });
+    const recente = item('a2', 'Analyse récente', null, ['new.pdf'], { created_at: new Date().toISOString() });
+    api.listAnalyses.mockResolvedValue([vieille, recente]);
+    api.listFolders.mockResolvedValue([]);
+    api.archiveAnalysis.mockResolvedValue({ ...recente, archived: true, size_bytes: 2048, freed_bytes: 3 * 1024 * 1024 });
+    api.deleteAnalysis.mockResolvedValue();
+    render(<HistoryScreen onOpen={vi.fn()} onNew={vi.fn()} onDeleted={vi.fn()} />);
+
+    expect(await screen.findByText(/50 Mo/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Archiver l\'analyse Analyse récente' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Archiver' }));
+    await waitFor(() => expect(api.archiveAnalysis).toHaveBeenCalledWith('a2'));
+    expect(await screen.findByText('Archivée')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('3 Mo libérés');
+    expect(api.compactStorage).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Nettoyer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Plus de 6 mois' }));
+    expect((screen.getByLabelText('Sélectionner l\'analyse Vieille analyse') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText('Sélectionner l\'analyse Analyse récente') as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Supprimer' }));
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Supprimer' }));
+    await waitFor(() => expect(api.deleteAnalysis).toHaveBeenCalledWith('a1'));
+    expect(api.deleteAnalysis).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByText('Vieille analyse')).toBeNull());
   });
 });

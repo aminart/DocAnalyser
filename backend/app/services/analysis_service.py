@@ -506,6 +506,8 @@ class Analysis:
     # Analyse personnalisée : {"name", "request", "instruction", "plan": [{"title", "scope"}], "tone", "actions_label"}
     custom: dict[str, Any] = field(default_factory=dict)
     folder_id: str = ""  # dossier de l'historique (thème, projet) ; vide = sans dossier
+    # Archivée (allégée) : documents d'origine supprimés, synthèse gardée ; documents = noms seulement (sans texte)
+    archived: bool = False
 
     @property
     def mode_label(self) -> str:
@@ -574,6 +576,7 @@ class Analysis:
             "vision_model_id": self.vision_model_id,
             "full_length": self.full_length,
             "folder_id": self.folder_id or None,
+            "archived": self.archived,
             "slides": self._slides(),
             "eta_seconds": max(0, round(self.eta_at - time.time())) if self.status == "running" and self.eta_at else None,
             "activity": self._activity() if self.status == "running" else None,
@@ -606,6 +609,8 @@ class Analysis:
             "documents": [d.name for d in self.documents],
             "created_at": self.created_at.isoformat(),
             "folder_id": self.folder_id or None,
+            "archived": self.archived,
+            "size_bytes": analysis_size(self),
         }
 
 
@@ -690,6 +695,8 @@ def retry_analysis(old: Analysis) -> Analysis:
 
     Les lots déjà extraits (gardés sur le disque) sont repris : l'analyse repart là où elle s'était arrêtée.
     """
+    if old.archived:
+        raise AnalysisError("Cette analyse est archivée : ses documents d'origine ont été supprimés.")
     if old.status not in ("failed", "cancelled"):
         raise AnalysisError("Seule une analyse échouée ou annulée peut être reprise.")
     new = create_analysis([d.id for d in old.documents], old.mode, old.level, old.model_id, old.language, old.cite,
@@ -723,6 +730,8 @@ def delete_analysis(analysis: Analysis) -> None:
     cancel_analysis(analysis)
     ANALYSES.pop(analysis.id, None)
     store.delete_analysis(analysis.id)
+    if analysis.archived:  # ses documents sont déjà supprimés (il ne reste que leurs noms)
+        return
     still_used = {d.id for a in ANALYSES.values() for d in a.documents}
     for doc in analysis.documents:
         if doc.id not in still_used:
@@ -1048,3 +1057,61 @@ async def _run_single_pass(analysis: Analysis, chain: list[ModelSpec], corpus: s
     return data
 
 
+
+
+# -- Place occupée et archivage (allègement) -------------------------------------
+
+def document_size(doc: StoredDocument) -> int:
+    """Fichier d'origine, texte extrait (base) et images mises de côté."""
+    if not doc.id:
+        return 0
+    return store.document_bytes(doc.id) + sum(image_reader.image_bytes(i.get("file", "")) for i in doc.images)
+
+
+def analysis_size(analysis: Analysis) -> int:
+    """Place occupée par l'analyse : sa fiche, et ses documents (comptés entiers, même partagés)."""
+    return store.analysis_bytes(analysis.id) + sum(document_size(d) for d in analysis.documents)
+
+
+def storage_bytes() -> int:
+    """Tout ce que DocAnalyser garde sur le disque (base, documents, images, lots, modèles d'analyse)."""
+    total = 0
+    for f in settings.STORAGE_DIR.rglob("*"):
+        try:
+            if f.is_file():
+                total += f.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
+def archive_analysis(analysis: Analysis) -> int:
+    """Allège l'analyse : supprime ses documents d'origine (sauf s'ils servent ailleurs), garde la synthèse.
+
+    Ne se défait pas. Ensuite : plus de questions, de sources ni d'approfondissement. Rend la place libérée (octets),
+    effective dans la base après compact_storage.
+    """
+    if analysis.archived:
+        return 0
+    if analysis.status == "running":
+        raise AnalysisError("Attendez la fin de l'analyse avant de l'archiver.")
+    shared = {d.id for a in ANALYSES.values() if a is not analysis for d in a.documents}
+    freed = sum(document_size(d) for d in analysis.documents if d.id not in shared)
+    docs = analysis.documents
+    analysis.documents = [StoredDocument("", d.name, d.ext, d.size_bytes, d.units, d.pages, []) for d in docs]
+    analysis.archived = True
+    analysis.slides = {}  # préparation PowerPoint : se refait depuis la synthèse
+    store.save_analysis(analysis)
+    still_used = {d.id for a in ANALYSES.values() for d in a.documents}
+    for doc in docs:
+        if doc.id and doc.id not in still_used:
+            DOCUMENTS.pop(doc.id, None)
+            store.delete_document(doc.id)
+    image_reader.purge({i["file"] for d in DOCUMENTS.values() for i in d.images})
+    return freed
+
+
+def compact_storage() -> int:
+    """Après des suppressions ou archivages : la base rend au disque la place libérée. Rend la place totale."""
+    store.vacuum()
+    return storage_bytes()

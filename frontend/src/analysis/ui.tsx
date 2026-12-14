@@ -587,13 +587,19 @@ export const ReportBanner: React.FC<{
               </span>
             ))}
           </div>
+          {analysis.archived && !exported && (
+            <span className="text-[13px] text-ink-muted">
+              Analyse archivée : ses documents d’origine ont été supprimés. La synthèse et les exports restent ; les
+              questions, les sources et l’approfondissement ne sont plus possibles.
+            </span>
+          )}
         </div>
         {tabs && !exported && (
           <div role="tablist" aria-label="Affichage" className="-mb-[22px] flex gap-1">
             {(
               [
                 ['report', analysis.mode === 'flow' ? 'Parcours' : 'Synthèse'],
-                ['questions', 'Questions'],
+                ...(analysis.archived && tabs.questions === 0 ? [] : ([['questions', 'Questions']] as const)),
                 ['text', analysis.markdown_edited ? 'Texte exporté (modifié)' : 'Texte exporté'],
               ] as const
             ).map(([key, label]) => {

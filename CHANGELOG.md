@@ -16,6 +16,16 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
   `PUT /api/v2/analyses/{id}/folder`.
 - Recherche dans l'historique (titre, mode, modèle, noms des documents ; sans tenir compte des accents), dans le
   dossier affiché.
+- Archiver une analyse pour libérer de la place : ses documents d'origine (fichier, texte extrait, images) sont
+  supprimés, sauf s'ils servent à une autre analyse ; la synthèse, le texte exporté et tous les exports restent.
+  Ne se défait pas : une analyse archivée ne permet plus les questions, les sources ni l'approfondissement.
+  Elle garde son dossier, porte l'étiquette « Archivée » et se retrouve aussi sous « Archivées ».
+  `POST /api/v2/analyses/{id}/archive`.
+- Place occupée : l'historique affiche l'espace total de DocAnalyser et le poids de chaque analyse.
+  `GET /api/v2/storage`.
+- « Nettoyer » : cases à cocher et sélections rapides (plus de 3 mois, 6 mois, un an, échouées ou annulées,
+  archivées) pour archiver ou supprimer plusieurs analyses d'un coup, avec la place libérée. La base est ensuite
+  compactée pour rendre réellement la place au disque (`POST /api/v2/storage/compact`).
 
 ### Modifié
 
