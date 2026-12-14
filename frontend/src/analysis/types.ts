@@ -263,6 +263,29 @@ export interface FolderQuestions {
   themes: string[];
 }
 
+/** Synthèse croisée des analyses d'un dossier (indices d'analyses : positions dans analysis_titles). */
+export interface FolderSynthesis {
+  status: 'running' | 'done' | 'failed';
+  error: string | null;
+  model_name: string;
+  created_at?: string;
+  analysis_titles?: string[];
+  /** Le dossier a changé depuis (analyse ajoutée, retirée, terminée) : à refaire. */
+  stale?: boolean;
+  summary?: string;
+  themes?: { title: string; description: string; analyses: number[] }[];
+  agreements?: string[];
+  divergences?: { text: string; analyses: number[] }[];
+  recommendations?: { title: string; analyses: number[] }[];
+}
+
+/** Vue d'ensemble d'un dossier : chiffres, thèmes de chaque analyse, synthèse croisée enregistrée. */
+export interface FolderOverview {
+  analyses: { id: string; title: string; created_at: string; mode_label: string; documents: number; archived: boolean; sections: string[] }[];
+  stats: { analyses: number; documents: number; themes: number; points: number; sources: number; first: string | null; last: string | null };
+  synthesis: FolderSynthesis | null;
+}
+
 /** Dossier de l'historique : une analyse est rangée dans un seul dossier, ou dans aucun. */
 export interface HistoryFolder {
   id: string;

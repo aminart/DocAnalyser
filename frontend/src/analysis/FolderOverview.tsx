@@ -1,0 +1,290 @@
+import React, { useEffect, useState } from 'react';
+import { analysisApi } from './api';
+import { FolderOverview, FolderSynthesis, HistoryFolder } from './types';
+
+const POLL_MS = 1500;
+const EXPORTS = [
+  ['docx', 'Word'],
+  ['pdf', 'PDF'],
+  ['html', 'Page web'],
+  ['md', 'Markdown'],
+] as const;
+
+const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+const dayShort = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+const when = (iso?: string) =>
+  iso ? new Date(iso).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`;
+
+const card = 'rounded-[14px] border border-line bg-surface px-5 py-4';
+const section = 'm-0 mb-2.5 text-xs font-bold uppercase tracking-[0.07em] text-ink-body';
+const smallButton = 'min-h-8 rounded-lg border border-line-strong bg-surface px-3 text-[13px] font-semibold text-ink hover:bg-bg disabled:opacity-50';
+const countTag = 'ml-1.5 whitespace-nowrap rounded-full bg-surface-3 px-2 py-px text-[11px] font-semibold text-ink-muted';
+
+/** Synthèse croisée : thèmes communs (une colonne par analyse), accords, divergences, recommandations réunies. */
+const Synthesis: React.FC<{ folderId: string; synthesis: FolderSynthesis; onRedo: () => void; busy: boolean }> = ({
+  folderId,
+  synthesis: s,
+  onRedo,
+  busy,
+}) => {
+  const [exporting, setExporting] = useState(false);
+  const titles = s.analysis_titles ?? [];
+  const names = (idx: number[]) => idx.map((i) => titles[i]).filter(Boolean).join(', ');
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-2.5">
+        <span className="rounded-full bg-ia-soft px-2.5 py-0.5 text-xs font-bold text-ia">Synthèse croisée</span>
+        <span className="flex-1 text-[13px] text-ink-muted">
+          Faite le {when(s.created_at)} avec {s.model_name}, à partir des {plural(titles.length, 'synthèse')} du dossier
+        </span>
+        <button type="button" onClick={onRedo} disabled={busy} className={smallButton}>
+          Refaire
+        </button>
+        <span className="relative">
+          <button type="button" aria-expanded={exporting} onClick={() => setExporting((v) => !v)} className={smallButton}>
+            Exporter ▾
+          </button>
+          {exporting && (
+            <span className="absolute right-0 top-9 z-10 flex min-w-[140px] flex-col rounded-lg border border-line bg-surface py-1 shadow-lg">
+              {EXPORTS.map(([fmt, label]) => (
+                <a
+                  key={fmt}
+                  href={analysisApi.folderSynthesisExportUrl(folderId, fmt)}
+                  download
+                  onClick={() => setExporting(false)}
+                  className="px-3 py-1.5 text-sm text-ink no-underline hover:bg-bg"
+                >
+                  {label}
+                </a>
+              ))}
+            </span>
+          )}
+        </span>
+      </div>
+      {s.stale && (
+        <p className="m-0 mb-3 rounded-lg bg-warning-soft px-3 py-2 text-[13px] text-warning-text">
+          Le dossier a changé depuis cette synthèse (analyse ajoutée, retirée ou terminée) : « Refaire » la met à jour.
+        </p>
+      )}
+      {s.summary && <p className="m-0 mb-4 text-[14.5px] text-ink-body">{s.summary}</p>}
+
+      <p className={section}>Thèmes communs</p>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-sm">
+          <thead>
+            <tr>
+              <th className="border-b border-line px-2 py-1.5 text-left text-xs font-semibold text-ink-muted">Thème</th>
+              {titles.map((t, i) => (
+                <th key={i} title={t} className="w-[96px] border-b border-line px-1 py-1.5 text-center text-[11.5px] font-semibold leading-tight text-ink-muted">
+                  <span className="line-clamp-2">{t}</span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {(s.themes ?? []).map((t) => (
+              <tr key={t.title} className="border-b border-surface-3 last:border-b-0">
+                <td className="px-2 py-2 align-top">
+                  <div className="font-semibold">{t.title}</div>
+                  {t.description && <div className="text-[13px] text-ink-muted">{t.description}</div>}
+                </td>
+                {titles.map((title, i) => (
+                  <td key={i} className="px-1 py-2 text-center align-top">
+                    <span
+                      role="img"
+                      aria-label={`${title} : ${t.analyses.includes(i) ? 'aborde ce thème' : 'n’en parle pas'}`}
+                      className={`mt-1 inline-block h-[11px] w-[11px] rounded-full ${
+                        t.analyses.includes(i) ? 'bg-accent' : 'border-[1.5px] border-line-strong bg-surface'
+                      }`}
+                    />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {((s.agreements?.length ?? 0) > 0 || (s.divergences?.length ?? 0) > 0) && (
+        <div className="mt-4 grid gap-4 md:grid-cols-2">
+          <div>
+            <p className={`${section} text-success-text`}>Points d’accord</p>
+            <ul className="m-0 list-disc pl-[18px] text-sm">
+              {(s.agreements ?? []).map((a) => (
+                <li key={a} className="mb-1.5">{a}</li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <p className={`${section} text-warning-text`}>Divergences</p>
+            <ul className="m-0 list-disc pl-[18px] text-sm">
+              {(s.divergences ?? []).map((d) => (
+                <li key={d.text} className="mb-1.5" title={names(d.analyses)}>
+                  {d.text}
+                  {d.analyses.length > 0 && <span className={countTag}>{plural(d.analyses.length, 'analyse')}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {(s.recommendations?.length ?? 0) > 0 && (
+        <>
+          <p className={`${section} mt-4`}>Recommandations réunies</p>
+          <ol className="m-0 list-decimal pl-5 text-sm">
+            {s.recommendations!.map((r) => (
+              <li key={r.title} className="mb-1.5" title={names(r.analyses)}>
+                {r.title}
+                {r.analyses.length > 0 && <span className={countTag}>{plural(r.analyses.length, 'analyse')}</span>}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </>
+  );
+};
+
+/** Vue d'ensemble d'un dossier : chiffres et thèmes de chaque analyse (sans IA), synthèse croisée à la demande. */
+export const FolderOverviewView: React.FC<{ folder: HistoryFolder; onOpen: (analysisId: string) => void }> = ({ folder, onOpen }) => {
+  const [data, setData] = useState<FolderOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const running = data?.synthesis?.status === 'running';
+
+  useEffect(() => {
+    setData(null);
+    setError(null);
+    analysisApi.folderOverview(folder.id).then(setData).catch((e: Error) => setError(e.message));
+  }, [folder.id]);
+
+  // Synthèse en cours : relue jusqu'à la fin.
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => {
+      analysisApi.folderOverview(folder.id).then(setData).catch(() => undefined);
+    }, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [folder.id, running]);
+
+  const start = async () => {
+    setStarting(true);
+    setError(null);
+    try {
+      const synthesis = await analysisApi.startFolderSynthesis(folder.id);
+      setData((d) => (d ? { ...d, synthesis } : d));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'La synthèse n’a pas pu être lancée.');
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  if (!data) {
+    return error ? (
+      <p role="alert" className="m-0 text-sm text-danger-text">{error}</p>
+    ) : (
+      <div className="ad-shimmer h-40 rounded-[14px]" aria-label="Chargement de la vue d'ensemble" />
+    );
+  }
+  const { stats, synthesis } = data;
+  if (!stats.analyses) {
+    return (
+      <div className="rounded-[14px] border border-dashed border-line-strong bg-surface px-6 py-10 text-center text-ink-muted">
+        Ce dossier ne contient encore aucune analyse terminée.
+      </div>
+    );
+  }
+  const done = synthesis?.status === 'done' || (synthesis?.themes?.length ?? 0) > 0;
+
+  return (
+    <div className="flex flex-col gap-3.5">
+      <div className={`${card} flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm text-ink-muted`}>
+        {(
+          [
+            [stats.analyses, 'analyse', 'analyses'],
+            [stats.documents, 'document', 'documents'],
+            [stats.themes, 'thème', 'thèmes'],
+            [stats.points, 'point clé', 'points clés'],
+            [stats.sources, 'source citée', 'sources citées'],
+          ] as const
+        ).map(([n, one, many]) => (
+          <span key={one}>
+            <b className="mr-1 text-lg text-ink">{n}</b>
+            {n > 1 ? many : one}
+          </span>
+        ))}
+        <span>{stats.first === stats.last ? `le ${day(stats.first)}` : `du ${day(stats.first)} au ${day(stats.last)}`}</span>
+      </div>
+
+      <section aria-label="Synthèse croisée" className={`${card} border-[#D9CFEE]`}>
+        {error && (
+          <p role="alert" className="m-0 mb-3 text-sm text-danger-text">{error}</p>
+        )}
+        {running ? (
+          <div className="flex flex-col gap-2" aria-live="polite">
+            <span className="text-sm text-ink-muted">
+              Synthèse croisée en cours avec {synthesis?.model_name} : le modèle compare les {plural(stats.analyses, 'analyse')}…
+            </span>
+            <div className="ad-shimmer h-24 rounded-lg" />
+          </div>
+        ) : done && synthesis ? (
+          <>
+            {synthesis.status === 'failed' && (
+              <p role="alert" className="m-0 mb-3 text-sm text-danger-text">
+                La dernière mise à jour a échoué : {synthesis.error}
+              </p>
+            )}
+            <Synthesis folderId={folder.id} synthesis={synthesis} onRedo={start} busy={starting} />
+          </>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="rounded-full bg-ia-soft px-2.5 py-0.5 text-xs font-bold text-ia">Synthèse croisée</span>
+            <span className="flex-1 text-sm text-ink-body">
+              {stats.analyses < 2
+                ? 'Il faut au moins deux analyses terminées dans le dossier pour les croiser.'
+                : `Le modèle compare les ${stats.analyses} synthèses du dossier : thèmes communs, points d’accord, divergences et recommandations réunies.`}
+              {synthesis?.status === 'failed' && <span className="block text-danger-text">{synthesis.error}</span>}
+            </span>
+            <button
+              type="button"
+              onClick={start}
+              disabled={starting || stats.analyses < 2}
+              className="inline-flex min-h-9 items-center rounded-[10px] border-none bg-primary px-4 text-sm font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
+            >
+              Faire la synthèse du dossier
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section aria-label="Thèmes de chaque analyse" className={card}>
+        <p className={section}>Thèmes de chaque analyse</p>
+        {data.analyses.map((a) => (
+          <div key={a.id} className="flex flex-wrap gap-x-3 gap-y-1.5 border-b border-surface-3 py-2 text-sm last:border-b-0">
+            <button
+              type="button"
+              onClick={() => onOpen(a.id)}
+              className="w-[260px] shrink-0 border-none bg-transparent p-0 text-left text-ink"
+            >
+              <span className="block font-semibold hover:text-accent-ink">{a.title}</span>
+              <span className="block text-[12.5px] text-ink-muted">
+                {dayShort(a.created_at)} · {a.mode_label} · {plural(a.documents, 'document')}
+                {a.archived && ' · archivée'}
+              </span>
+            </button>
+            <span className="flex min-w-0 flex-1 flex-wrap content-start gap-1">
+              {a.sections.map((t) => (
+                <span key={t} className="rounded-full bg-surface-3 px-2.5 py-0.5 text-[12.5px] text-ink-body">
+                  {t}
+                </span>
+              ))}
+            </span>
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+};

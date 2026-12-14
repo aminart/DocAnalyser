@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { analysisApi } from './api';
+import { FolderOverviewView } from './FolderOverview';
 import { QuestionScope, QuestionsView } from './QuestionsPanel';
 import { AnalysisStatus, AnalysisSummary, FolderQuestions, HistoryFolder } from './types';
 import { FileBadge, extOf } from './ui';
@@ -12,6 +13,8 @@ const STATUS: Record<AnalysisStatus, [string, string, string]> = {
 };
 
 /** Filtre de la colonne des dossiers : toutes les analyses, celles sans dossier, ou un dossier. */
+type FolderTab = 'overview' | 'analyses' | 'questions';
+
 const ALL = '*';
 const NONE = '';
 const ARCHIVED = '~archivées';
@@ -148,7 +151,7 @@ export const HistoryScreen: React.FC<{
   const [archiving, setArchiving] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
+  const [tab, setTab] = useState<FolderTab>('overview');
 
   const fail = (e: unknown, fallback: string) => setError(e instanceof Error ? e.message : fallback);
 
@@ -236,7 +239,7 @@ export const HistoryScreen: React.FC<{
 
   const choose = (f: string) => {
     setFilter(f);
-    setAsking(false);
+    setTab('overview');
     setRenaming(false);
     setConfirmFolder(false);
   };
@@ -304,6 +307,8 @@ export const HistoryScreen: React.FC<{
     </button>
   );
 
+  const listing = !current || tab === 'analyses';
+  const asking = !!current && tab === 'questions';
   const heading =
     filter === ALL ? 'Toutes les analyses' : filter === NONE ? 'Sans dossier' : filter === ARCHIVED ? 'Archivées' : current?.name ?? '';
 
@@ -368,18 +373,6 @@ export const HistoryScreen: React.FC<{
             )}
             {current && !renaming && !confirmFolder && (
               <span className="flex items-center">
-                <button
-                  type="button"
-                  aria-pressed={asking}
-                  onClick={() => {
-                    setAsking((v) => !v);
-                    setCleaning(false);
-                    clearSelection();
-                  }}
-                  className={`${smallButton} mr-1 ${asking ? 'bg-accent-soft text-accent-ink' : ''}`}
-                >
-                  {asking ? 'Voir les analyses' : 'Poser une question au dossier'}
-                </button>
                 <button type="button" onClick={() => setRenaming(true)} className={`${smallLink} text-ink-muted hover:text-ink`}>
                   Renommer
                 </button>
@@ -388,7 +381,7 @@ export const HistoryScreen: React.FC<{
                 </button>
               </span>
             )}
-            {!asking && (
+            {listing && (
             <>
             <button
               type="button"
@@ -413,9 +406,44 @@ export const HistoryScreen: React.FC<{
             )}
           </div>
 
+          {current && (
+            <div role="tablist" aria-label="Affichage du dossier" className="flex gap-1 border-b border-line">
+              {(
+                [
+                  ['overview', 'Vue d’ensemble'],
+                  ['analyses', `Analyses (${counts[current.id] ?? 0})`],
+                  ['questions', 'Questions'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === key}
+                  onClick={() => {
+                    setTab(key);
+                    setCleaning(false);
+                    clearSelection();
+                  }}
+                  className={`-mb-px min-h-9 border-x-0 border-b-[3px] border-t-0 bg-transparent px-3.5 text-sm font-semibold ${
+                    tab === key ? 'border-accent text-ink' : 'border-transparent text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {current && tab === 'overview' && (
+            <FolderOverviewView folder={current} onOpen={(id) => {
+              const it = items?.find((i) => i.id === id);
+              if (it) onOpen(it);
+            }} />
+          )}
           {asking && current && <FolderQuestionsView folder={current} />}
 
-          {!asking && cleaning && (
+          {listing && cleaning && (
             <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-sm">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 text-ink-body">Sélectionner :</span>
@@ -493,8 +521,8 @@ export const HistoryScreen: React.FC<{
             </div>
           )}
 
-          {!asking && !items && !error && <div className="ad-shimmer h-40 rounded-[14px]" aria-label="Chargement de l'historique" />}
-          {!asking && items && shown.length === 0 && (
+          {listing && !items && !error && <div className="ad-shimmer h-40 rounded-[14px]" aria-label="Chargement de l'historique" />}
+          {listing && items && shown.length === 0 && (
             <div className="rounded-[14px] border border-dashed border-line-strong bg-surface px-6 py-10 text-center text-ink-muted">
               {items.length === 0
                 ? 'Aucune analyse pour l’instant.'
@@ -508,7 +536,7 @@ export const HistoryScreen: React.FC<{
             </div>
           )}
 
-          {!asking && shown.length > 0 && (
+          {listing && shown.length > 0 && (
             <ul className="m-0 list-none overflow-hidden rounded-[14px] border border-line bg-surface p-0">
               {shown.map((it) => {
                 const [label, bg, fg] = STATUS[it.status];
