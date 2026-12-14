@@ -350,23 +350,22 @@ def ask(analysis: "Analysis", question: str) -> dict[str, Any]:
     spec = svc.get_model(analysis.active_model_id or analysis.model_id)
     if not svc.is_configured(spec):
         raise QuestionError(f"Le modèle {spec.name} de cette analyse n'est plus configuré : vérifiez l'onglet Réglages.")
-    item: dict[str, Any] = {
-        "id": str(uuid.uuid4()), "question": question, "answer": "", "status": "running", "error": None,
-        "sources": [], "scope": "", "passages": 0, "keywords": [], "model_name": spec.name, "created_at": _now(),
-    }
+    item = _new_item(question, spec)
     analysis.questions.append(item)
     store.save_analysis(analysis)
     _TASKS[analysis.id] = asyncio.create_task(_answer(analysis, item, spec))
     return item
 
 
-async def _answer(analysis: "Analysis", item: dict[str, Any], spec: "ModelSpec") -> None:
+async def _respond(documents: list["StoredDocument"], questions: list[dict[str, Any]], item: dict[str, Any],
+                   spec: "ModelSpec", index: BM25 | None = None) -> None:
+    """Rédige la réponse de item à partir des documents (corpus entier s'il tient, sinon passages BM25)."""
     chain = svc.fallback_chain(spec)
-    history = [q for q in analysis.questions if q["status"] == "done" and q is not item][-HISTORY_TURNS:]
+    history = [q for q in questions if q["status"] == "done" and q is not item][-HISTORY_TURNS:]
     previous = history[-1]["question"] if history else ""
     try:
-        index = index_for(analysis.documents)
-        whole = [b.to_prompt_segment() for d in analysis.documents for b in d.blocks]
+        index = index or index_for(documents)
+        whole = [b.to_prompt_segment() for d in documents for b in d.blocks]
         if sum(map(len, whole)) <= budget_chars(spec):
             # Le corpus tient dans le budget : envoyé en entier, rien ne peut manquer à la réponse.
             item["scope"], item["passages"] = "full", len(index.passages)
@@ -385,7 +384,7 @@ async def _answer(analysis: "Analysis", item: dict[str, Any], spec: "ModelSpec")
         answer, used = await _complete(chain, ANSWER_PROMPT, user, on_text=on_text)
         item["answer"] = answer.strip()
         item["model_name"] = used.name
-        item["sources"] = extract_sources(item["answer"], analysis.documents)
+        item["sources"] = extract_sources(item["answer"], documents)
         item["status"] = "done"
     except asyncio.CancelledError:
         item["status"], item["error"] = "failed", "Question annulée."
@@ -394,6 +393,18 @@ async def _answer(analysis: "Analysis", item: dict[str, Any], spec: "ModelSpec")
     except Exception as exc:  # noqa: BLE001 : erreur inattendue, affichée telle quelle
         logger.exception("Question : erreur inattendue")
         item["status"], item["error"] = "failed", f"Erreur inattendue : {str(exc)[:300]}"
+
+
+def _new_item(question: str, spec: "ModelSpec") -> dict[str, Any]:
+    return {
+        "id": str(uuid.uuid4()), "question": question, "answer": "", "status": "running", "error": None,
+        "sources": [], "scope": "", "passages": 0, "keywords": [], "model_name": spec.name, "created_at": _now(),
+    }
+
+
+async def _answer(analysis: "Analysis", item: dict[str, Any], spec: "ModelSpec") -> None:
+    try:
+        await _respond(analysis.documents, analysis.questions, item, spec)
     finally:
         _TASKS.pop(analysis.id, None)
         if analysis.id in svc.ANALYSES and item in analysis.questions:
@@ -406,3 +417,107 @@ def clear(analysis: "Analysis") -> None:
         task.cancel()
     analysis.questions.clear()
     store.save_analysis(analysis)
+
+
+# ---------------------------------------------------------------------------
+# Questions à tout un dossier de l'historique
+# ---------------------------------------------------------------------------
+
+SYNTHESIS_PREFIX = "Synthèse – "
+
+
+def _synthesis_doc(analysis: "Analysis") -> "StoredDocument":
+    """Synthèse d'une analyse, lue comme un document (lignes L1, L2…) : seule trace d'une analyse archivée."""
+    from app.services.analysis_service import StoredDocument
+    from app.services.parser_service import AnchoredTextBlock
+
+    lines = [ln for ln in analysis.markdown.splitlines() if ln.strip()]
+    name = f"{SYNTHESIS_PREFIX}{(analysis.title or analysis.mode_label)[:80]}.md"
+    content = "\n".join(f"L{i}: {ln}" for i, ln in enumerate(lines, start=1))
+    version = abs(hash(analysis.markdown)) % 10**10  # le texte exporté peut changer : index à refaire
+    return StoredDocument(f"synthese:{analysis.id}:{version}", name, "md", len(analysis.markdown.encode()),
+                          f"{len(lines)} lignes", max(1, len(lines) // 40), [AnchoredTextBlock(name, "L1", content)])
+
+
+def folder_corpus(folder_id: str) -> tuple[list["Analysis"], list["StoredDocument"]]:
+    """Analyses terminées du dossier, et le corpus : leurs documents d'origine (une fois chacun) et leurs synthèses."""
+    analyses = sorted((a for a in svc.ANALYSES.values() if a.folder_id == folder_id and a.status == "done"),
+                      key=lambda a: a.created_at)
+    docs: list[StoredDocument] = []
+    seen_ids, seen_names = set(), set()
+    for a in analyses:
+        for d in a.documents:
+            if d.id and d.id not in seen_ids and d.name not in seen_names and d.blocks:
+                seen_ids.add(d.id)
+                seen_names.add(d.name)
+                docs.append(d)
+    for a in analyses:
+        if a.markdown.strip():
+            docs.append(_synthesis_doc(a))
+    return analyses, docs
+
+
+def folder_info(folder_id: str) -> dict[str, Any]:
+    analyses, docs = folder_corpus(folder_id)
+    return {
+        "analyses": len(analyses),
+        "documents": sum(1 for d in docs if not d.name.startswith(SYNTHESIS_PREFIX)),
+        "archived": sum(1 for a in analyses if a.archived),
+        "themes": [t["title"] for a in analyses if a.result and a.result.get("kind") == "themes"
+                   for t in a.result.get("themes", [])][:3],
+    }
+
+
+def _folder_model(analyses: list["Analysis"]) -> "ModelSpec":
+    """Modèle de l'analyse la plus récente du dossier qui est encore configuré."""
+    for a in reversed(analyses):
+        try:
+            spec = svc.get_model(a.active_model_id or a.model_id)
+        except svc.AnalysisError:
+            continue
+        if svc.is_configured(spec):
+            return spec
+    raise QuestionError("Aucun des modèles utilisés dans ce dossier n'est configuré : vérifiez l'onglet Réglages.")
+
+
+def folder_questions(folder_id: str) -> list[dict[str, Any]]:
+    return svc.FOLDER_QUESTIONS.get(folder_id, [])
+
+
+def ask_folder(folder_id: str, question: str) -> dict[str, Any]:
+    question = question.strip()
+    if not question:
+        raise QuestionError("Posez une question.")
+    analyses, docs = folder_corpus(folder_id)
+    if not docs:
+        raise QuestionError("Ce dossier ne contient aucune analyse terminée : rien à interroger.")
+    questions = svc.FOLDER_QUESTIONS.setdefault(folder_id, [])
+    if any(q["status"] == "running" for q in questions):
+        raise QuestionBusy("Une réponse est déjà en cours de rédaction : attendez qu'elle se termine.")
+    spec = _folder_model(analyses)
+    item = _new_item(question, spec)
+    questions.append(item)
+    store.save_folder_questions(folder_id, questions)
+    _TASKS[f"dossier:{folder_id}"] = asyncio.create_task(_answer_folder(folder_id, docs, questions, item, spec))
+    return item
+
+
+async def _answer_folder(folder_id: str, docs: list["StoredDocument"], questions: list[dict[str, Any]],
+                         item: dict[str, Any], spec: "ModelSpec") -> None:
+    try:
+        passages: list[Passage] = []
+        for d in docs:
+            passages += passages_of(d, len(passages))
+        await _respond(docs, questions, item, spec, BM25(passages))
+    finally:
+        _TASKS.pop(f"dossier:{folder_id}", None)
+        if folder_id in svc.FOLDERS and item in questions:
+            store.save_folder_questions(folder_id, questions)
+
+
+def clear_folder(folder_id: str) -> None:
+    task = _TASKS.pop(f"dossier:{folder_id}", None)
+    if task:
+        task.cancel()
+    svc.FOLDER_QUESTIONS.pop(folder_id, None)
+    store.save_folder_questions(folder_id, [])

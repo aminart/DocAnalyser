@@ -27,6 +27,12 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
   archivées) pour archiver ou supprimer plusieurs analyses d'un coup, avec la place libérée. La base est ensuite
   compactée pour rendre réellement la place au disque (`POST /api/v2/storage/compact`).
 
+- « Poser une question au dossier » : une question posée à toutes les analyses terminées d'un dossier d'un coup.
+  La réponse s'appuie sur leurs documents d'origine et sur leurs synthèses (seule trace d'une analyse archivée),
+  cite ses sources et ouvre le passage d'origine au clic, comme les questions sur une analyse. Le modèle utilisé
+  est celui de l'analyse la plus récente du dossier. `GET/POST/DELETE /api/v2/folders/{id}/questions`,
+  `GET /api/v2/folders/{id}/source`.
+
 ### Modifié
 
 - Historique plus compact : une ligne par analyse (titre, date, mode, modèle, documents) au lieu d'une grande

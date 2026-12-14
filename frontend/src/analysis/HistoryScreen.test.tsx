@@ -13,6 +13,10 @@ vi.mock('./api', () => ({
     moveAnalysis: vi.fn(),
     deleteAnalysis: vi.fn(),
     archiveAnalysis: vi.fn(),
+    listFolderQuestions: vi.fn(),
+    askFolderQuestion: vi.fn(),
+    clearFolderQuestions: vi.fn(),
+    getFolderSource: vi.fn(),
     storage: vi.fn(() => Promise.resolve({ total_bytes: 50 * 1024 * 1024 })),
     compactStorage: vi.fn(() => Promise.resolve({ total_bytes: 40 * 1024 * 1024 })),
   },
@@ -114,5 +118,31 @@ describe('HistoryScreen', () => {
     await waitFor(() => expect(api.deleteAnalysis).toHaveBeenCalledWith('a1'));
     expect(api.deleteAnalysis).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.queryByText('Vieille analyse')).toBeNull());
+  });
+
+  it('pose une question à tout le dossier', async () => {
+    api.listAnalyses.mockResolvedValue([item('a1', 'Entretiens RH', 'f-rh')]);
+    api.listFolders.mockResolvedValue([rh]);
+    api.listFolderQuestions.mockResolvedValue({ questions: [], analyses: 2, documents: 3, archived: 1, themes: ['Accueil'] });
+    api.askFolderQuestion.mockResolvedValue({
+      id: 'q1', question: 'Quels freins ?', answer: 'Les accès tardent [[cr.docx | L4]].', status: 'done', error: null,
+      sources: [{ document: 'cr.docx', location: 'L4', found: true }], scope: 'full', passages: 3, keywords: [],
+      model_name: 'qwen', created_at: '',
+    });
+    render(<HistoryScreen onOpen={vi.fn()} onNew={vi.fn()} onDeleted={vi.fn()} />);
+
+    const nav = screen.getByRole('navigation', { name: 'Dossiers' });
+    fireEvent.click(await within(nav).findByRole('button', { name: /Projet RH/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Poser une question au dossier' }));
+    expect(await screen.findByText(/2 analyses terminées/)).toBeTruthy();
+    expect(screen.getByText(/1 analyse archivée : synthèse seule/)).toBeTruthy();
+    expect(screen.queryByText('Entretiens RH')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Que disent les analyses sur « Accueil » ?' }));
+    await waitFor(() => expect(api.askFolderQuestion).toHaveBeenCalledWith('f-rh', 'Que disent les analyses sur « Accueil » ?'));
+    expect(await screen.findByText(/Les accès tardent/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Voir les analyses' }));
+    expect(screen.getByText('Entretiens RH')).toBeTruthy();
   });
 });

@@ -743,6 +743,13 @@ def load_history() -> None:
     """Recharge documents, analyses et dossiers enregistrés (appelé au démarrage du serveur)."""
     documents, analyses = store.load_all()
     FOLDERS.update(store.load_folders())
+    for folder_id, questions in store.load_folder_questions().items():
+        if folder_id not in FOLDERS:
+            continue
+        for q in questions:
+            if q.get("status") == "running":  # réponse en cours au moment de l'arrêt
+                q["status"], q["error"] = "failed", "Réponse interrompue par un redémarrage du serveur. Posez à nouveau la question."
+        FOLDER_QUESTIONS[folder_id] = questions
     for a in analyses.values():
         if a.folder_id and a.folder_id not in FOLDERS:  # dossier disparu : l'analyse revient « sans dossier »
             a.folder_id = ""
@@ -753,6 +760,8 @@ def load_history() -> None:
 # -- Dossiers de l'historique (un dossier par analyse, à plat) ------------------
 
 FOLDERS: dict[str, dict[str, Any]] = {}
+# Questions posées à tout un dossier (qa_service.ask_folder), par dossier
+FOLDER_QUESTIONS: dict[str, list[dict[str, Any]]] = {}
 MAX_FOLDER_NAME = 60
 
 
@@ -792,6 +801,7 @@ def rename_folder(folder_id: str, name: str) -> dict[str, Any]:
 def delete_folder(folder_id: str) -> None:
     """Supprime le dossier ; ses analyses sont gardées et reviennent « sans dossier »."""
     FOLDERS.pop(folder_id, None)
+    FOLDER_QUESTIONS.pop(folder_id, None)
     store.delete_folder(folder_id)
     for a in ANALYSES.values():
         if a.folder_id == folder_id:
