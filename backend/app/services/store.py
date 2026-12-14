@@ -36,6 +36,9 @@ def _db() -> sqlite3.Connection:
             CREATE TABLE IF NOT EXISTS analyses (
                 id TEXT PRIMARY KEY, created_at TEXT NOT NULL, data TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS folders (
+                id TEXT PRIMARY KEY, created_at TEXT NOT NULL, name TEXT NOT NULL
+            );
         """)
     return _conn
 
@@ -70,7 +73,8 @@ def delete_document(doc_id: str) -> None:
 
 _ANALYSIS_FIELDS = ("id", "mode", "level", "model_id", "language", "cite", "status", "progress", "step", "preview",
                     "title", "result", "markdown", "error", "active_model_id", "batched", "questions",
-                    "markdown_edited", "vision_model_id", "error_settings", "deepening", "full_length", "slides", "custom")
+                    "markdown_edited", "vision_model_id", "error_settings", "deepening", "full_length", "slides", "custom",
+                    "folder_id")
 
 
 def save_analysis(a: "Analysis") -> None:
@@ -83,6 +87,22 @@ def save_analysis(a: "Analysis") -> None:
 
 def delete_analysis(analysis_id: str) -> None:
     _write("DELETE FROM analyses WHERE id = ?", (analysis_id,))
+
+
+# -- Dossiers de l'historique ---------------------------------------------------
+
+def save_folder(folder: dict) -> None:
+    _write("INSERT OR REPLACE INTO folders VALUES (?, ?, ?)", (folder["id"], folder["created_at"], folder["name"]))
+
+
+def delete_folder(folder_id: str) -> None:
+    _write("DELETE FROM folders WHERE id = ?", (folder_id,))
+
+
+def load_folders() -> dict[str, dict]:
+    with _lock:
+        rows = _db().execute("SELECT id, created_at, name FROM folders").fetchall()
+    return {i: {"id": i, "name": name, "created_at": created} for i, created, name in rows}
 
 
 # -- Chargement au démarrage ---------------------------------------------------

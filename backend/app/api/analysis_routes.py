@@ -49,6 +49,8 @@ class AnalysisCreate(BaseModel):
     full_length: bool = False
     # Analyse personnalisée : consigne, plan, ton et rubrique finale (obligatoire en mode « custom »)
     custom: CustomSpec | None = None
+    # Dossier de l'historique où ranger l'analyse ; vide = sans dossier
+    folder_id: str = Field(default="", max_length=64)
 
 
 def _get(analysis_id: str) -> svc.Analysis:
@@ -116,7 +118,7 @@ async def create_analysis(payload: AnalysisCreate) -> dict:
         analysis = svc.create_analysis(
             payload.document_ids, payload.mode, payload.level, payload.model_id, payload.language, payload.cite,
             payload.sections, payload.vision_model_id, payload.full_length,
-            payload.custom.model_dump() if payload.custom else None,
+            payload.custom.model_dump() if payload.custom else None, payload.folder_id,
         )
     except svc.AnalysisError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -201,6 +203,54 @@ async def prepare_slides(analysis_id: str) -> dict:
     except svc.AnalysisError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return analysis.public()
+
+
+class FolderIn(BaseModel):
+    name: str = Field(min_length=1, max_length=svc.MAX_FOLDER_NAME * 2)
+
+
+class FolderMove(BaseModel):
+    folder_id: str | None = Field(default=None, max_length=64)
+
+
+@router.get("/folders")
+async def list_folders() -> list[dict]:
+    return svc.list_folders()
+
+
+@router.post("/folders", status_code=201)
+async def create_folder(payload: FolderIn) -> dict:
+    try:
+        return svc.create_folder(payload.name)
+    except svc.AnalysisError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/folders/{folder_id}")
+async def rename_folder(folder_id: str, payload: FolderIn) -> dict:
+    if folder_id not in svc.FOLDERS:
+        raise HTTPException(status_code=404, detail="Ce dossier n'existe plus.")
+    try:
+        return svc.rename_folder(folder_id, payload.name)
+    except svc.AnalysisError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/folders/{folder_id}", status_code=204)
+async def delete_folder(folder_id: str) -> Response:
+    """Supprime le dossier, jamais ses analyses : elles reviennent « sans dossier »."""
+    svc.delete_folder(folder_id)
+    return Response(status_code=204)
+
+
+@router.put("/analyses/{analysis_id}/folder")
+async def move_analysis(analysis_id: str, payload: FolderMove) -> dict:
+    analysis = _get(analysis_id)
+    try:
+        svc.move_analysis(analysis, payload.folder_id)
+    except svc.AnalysisError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return analysis.summary()
 
 
 @router.delete("/analyses/{analysis_id}", status_code=204)

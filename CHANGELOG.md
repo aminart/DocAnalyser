@@ -5,6 +5,24 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ## [Non publié]
 
+### Ajouté
+
+- Dossiers dans l'historique, pour ranger les analyses par thème ou par projet. Une colonne à gauche liste
+  « Toutes », « Sans dossier » et les dossiers avec leur nombre d'analyses ; « + Nouveau dossier » en crée un.
+  Chaque analyse se range dans un dossier depuis son menu « Dossier », ou dès le lancement (« Ranger dans », dans
+  les options) ; « Nouvelle analyse » depuis un dossier le propose d'office. Un dossier se renomme ou se supprime
+  depuis son en-tête : ses analyses sont gardées et reviennent « sans dossier ». Les analyses existantes sont
+  toutes « sans dossier ». `GET/POST /api/v2/folders`, `PUT/DELETE /api/v2/folders/{id}`,
+  `PUT /api/v2/analyses/{id}/folder`.
+- Recherche dans l'historique (titre, mode, modèle, noms des documents ; sans tenir compte des accents), dans le
+  dossier affiché.
+
+### Modifié
+
+- Historique plus compact : une ligne par analyse (titre, date, mode, modèle, documents) au lieu d'une grande
+  carte ; l'étiquette d'état n'apparaît que pour une analyse en cours, échouée ou annulée. Cliquer sur la ligne
+  ouvre l'analyse.
+
 ## [2.16.0] — 2026-12-11
 
 ### Ajouté

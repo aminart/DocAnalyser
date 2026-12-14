@@ -1,6 +1,6 @@
 import {
   Analysis, AnalysisLevel, AnalysisTemplate, Question, AnalysisSummary, AnalysisMode, ConnectionForm, ConnectionsState,
-  ConnectionTest, CustomSpec, ModelInfo, SourcePassage, SourceRequest, TemplateImport, TemplateMeta, UploadedDocument,
+  ConnectionTest, CustomSpec, HistoryFolder, ModelInfo, SourcePassage, SourceRequest, TemplateImport, TemplateMeta, UploadedDocument,
 } from './types';
 
 // Même origine : le backend sert l'interface (et Vite relaie /api en développement, voir vite.config.ts).
@@ -48,6 +48,8 @@ export const analysisApi = {
     full_length?: boolean;
     /** Analyse personnalisée : consigne, plan, ton et rubrique finale. */
     custom?: CustomSpec;
+    /** Dossier de l'historique où ranger l'analyse ; absent = sans dossier. */
+    folder_id?: string;
   }): Promise<Analysis> {
     return request<Analysis>('/analyses', {
       method: 'POST',
@@ -86,6 +88,29 @@ export const analysisApi = {
     const res = await fetch(`${API_BASE}/analyses/${id}`, { method: 'DELETE' }).catch(() => null);
     if (!res || !res.ok) throw new Error('Impossible de supprimer cette analyse.');
   },
+
+  listFolders: () => request<HistoryFolder[]>('/folders'),
+
+  saveFolder: (name: string, id?: string) =>
+    request<HistoryFolder>(id ? `/folders/${id}` : '/folders', {
+      method: id ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }),
+
+  /** Supprime le dossier, jamais ses analyses : elles reviennent « sans dossier ». */
+  async deleteFolder(id: string): Promise<void> {
+    const res = await fetch(`${API_BASE}/folders/${id}`, { method: 'DELETE' }).catch(() => null);
+    if (!res || !res.ok) throw new Error('Impossible de supprimer ce dossier.');
+  },
+
+  /** Range l'analyse dans un dossier ; null = sans dossier. */
+  moveAnalysis: (id: string, folderId: string | null) =>
+    request<AnalysisSummary>(`/analyses/${id}/folder`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folder_id: folderId }),
+    }),
 
   getSource: (id: string, req: SourceRequest) =>
     request<SourcePassage>(`/analyses/${id}/source?${new URLSearchParams({ ...req })}`),

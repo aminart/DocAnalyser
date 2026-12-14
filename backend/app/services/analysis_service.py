@@ -505,6 +505,7 @@ class Analysis:
     slides: dict[str, Any] = field(default_factory=dict)
     # Analyse personnalisée : {"name", "request", "instruction", "plan": [{"title", "scope"}], "tone", "actions_label"}
     custom: dict[str, Any] = field(default_factory=dict)
+    folder_id: str = ""  # dossier de l'historique (thème, projet) ; vide = sans dossier
 
     @property
     def mode_label(self) -> str:
@@ -572,6 +573,7 @@ class Analysis:
             "markdown_edited": self.markdown_edited,
             "vision_model_id": self.vision_model_id,
             "full_length": self.full_length,
+            "folder_id": self.folder_id or None,
             "slides": self._slides(),
             "eta_seconds": max(0, round(self.eta_at - time.time())) if self.status == "running" and self.eta_at else None,
             "activity": self._activity() if self.status == "running" else None,
@@ -603,6 +605,7 @@ class Analysis:
             "model_name": spec.name if spec else self.model_id.split(":", 1)[-1],
             "documents": [d.name for d in self.documents],
             "created_at": self.created_at.isoformat(),
+            "folder_id": self.folder_id or None,
         }
 
 
@@ -629,7 +632,7 @@ def guidance(analysis: Analysis) -> str:
 def create_analysis(
     document_ids: list[str], mode: str, level: str, model_id: str, language: str, cite: bool,
     sections: dict[str, str] | None = None, vision_model_id: str = "", full_length: bool = False,
-    custom: dict[str, Any] | None = None,
+    custom: dict[str, Any] | None = None, folder_id: str = "",
 ) -> Analysis:
     """sections : pages (ou slides) à analyser par document, par exemple {id: "12-45, 80"} ; absent = tout.
 
@@ -644,6 +647,8 @@ def create_analysis(
         raise AnalysisError("La comparaison demande au moins deux documents.")
     if level not in LEVEL_LABELS:
         raise AnalysisError(f"Niveau inconnu : {level}")
+    if folder_id and folder_id not in FOLDERS:
+        raise AnalysisError("Ce dossier n'existe plus : choisissez-en un autre.")
     spec = get_model(model_id)
     if not is_configured(spec):
         raise SettingsProblem(f"L'adresse de la connexion « {spec.provider.name} » n'est pas renseignée pour {spec.name} : "
@@ -672,7 +677,7 @@ def create_analysis(
     analysis = Analysis(
         id=str(uuid.uuid4()), mode=mode, level=level, model_id=model_id,
         language=language, cite=cite, documents=docs, created_at=datetime.now(timezone.utc),
-        vision_model_id=vision_model_id, full_length=full_length, custom=custom,
+        vision_model_id=vision_model_id, full_length=full_length, custom=custom, folder_id=folder_id,
     )
     ANALYSES[analysis.id] = analysis
     store.save_analysis(analysis)
@@ -688,7 +693,8 @@ def retry_analysis(old: Analysis) -> Analysis:
     if old.status not in ("failed", "cancelled"):
         raise AnalysisError("Seule une analyse échouée ou annulée peut être reprise.")
     new = create_analysis([d.id for d in old.documents], old.mode, old.level, old.model_id, old.language, old.cite,
-                          vision_model_id=old.vision_model_id, full_length=old.full_length, custom=old.custom)
+                          vision_model_id=old.vision_model_id, full_length=old.full_length, custom=old.custom,
+                          folder_id=old.folder_id if old.folder_id in FOLDERS else "")
     delete_analysis(old)  # ses documents servent à la nouvelle : ils sont gardés
     return new
 
@@ -725,10 +731,70 @@ def delete_analysis(analysis: Analysis) -> None:
 
 
 def load_history() -> None:
-    """Recharge documents et analyses enregistrés (appelé au démarrage du serveur)."""
+    """Recharge documents, analyses et dossiers enregistrés (appelé au démarrage du serveur)."""
     documents, analyses = store.load_all()
+    FOLDERS.update(store.load_folders())
+    for a in analyses.values():
+        if a.folder_id and a.folder_id not in FOLDERS:  # dossier disparu : l'analyse revient « sans dossier »
+            a.folder_id = ""
     DOCUMENTS.update(documents)
     ANALYSES.update(analyses)
+
+
+# -- Dossiers de l'historique (un dossier par analyse, à plat) ------------------
+
+FOLDERS: dict[str, dict[str, Any]] = {}
+MAX_FOLDER_NAME = 60
+
+
+def _folder_name(name: str, ignore_id: str = "") -> str:
+    clean = " ".join((name or "").split())[:MAX_FOLDER_NAME]
+    if not clean:
+        raise AnalysisError("Donnez un nom au dossier.")
+    if any(f["id"] != ignore_id and f["name"].lower() == clean.lower() for f in FOLDERS.values()):
+        raise AnalysisError(f"Un dossier s'appelle déjà « {clean} ».")
+    return clean
+
+
+def list_folders() -> list[dict[str, Any]]:
+    """Dossiers rangés par nom, avec le nombre d'analyses qu'ils contiennent."""
+    counts: dict[str, int] = {}
+    for a in ANALYSES.values():
+        counts[a.folder_id] = counts.get(a.folder_id, 0) + 1
+    return [{**f, "count": counts.get(f["id"], 0)} for f in sorted(FOLDERS.values(), key=lambda f: f["name"].lower())]
+
+
+def create_folder(name: str) -> dict[str, Any]:
+    folder = {"id": str(uuid.uuid4()), "name": _folder_name(name), "created_at": datetime.now(timezone.utc).isoformat()}
+    FOLDERS[folder["id"]] = folder
+    store.save_folder(folder)
+    return {**folder, "count": 0}
+
+
+def rename_folder(folder_id: str, name: str) -> dict[str, Any]:
+    folder = FOLDERS.get(folder_id)
+    if not folder:
+        raise AnalysisError("Ce dossier n'existe plus.")
+    folder["name"] = _folder_name(name, folder_id)
+    store.save_folder(folder)
+    return {**folder, "count": sum(1 for a in ANALYSES.values() if a.folder_id == folder_id)}
+
+
+def delete_folder(folder_id: str) -> None:
+    """Supprime le dossier ; ses analyses sont gardées et reviennent « sans dossier »."""
+    FOLDERS.pop(folder_id, None)
+    store.delete_folder(folder_id)
+    for a in ANALYSES.values():
+        if a.folder_id == folder_id:
+            a.folder_id = ""
+            store.save_analysis(a)
+
+
+def move_analysis(analysis: Analysis, folder_id: str | None) -> None:
+    if folder_id and folder_id not in FOLDERS:
+        raise AnalysisError("Ce dossier n'existe plus.")
+    analysis.folder_id = folder_id or ""
+    store.save_analysis(analysis)
 
 
 async def _creep(analysis: Analysis, target: float) -> None:
