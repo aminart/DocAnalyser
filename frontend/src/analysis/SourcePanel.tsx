@@ -8,7 +8,9 @@ export const SourcePanel: React.FC<{
   analysisId: string;
   request: SourceRequest | null;
   onClose: () => void;
-}> = ({ analysisId, request, onClose }) => {
+  /** Autre provenance des passages (questions sur un dossier) ; par défaut, les documents de l'analyse. */
+  load?: (request: SourceRequest) => Promise<SourcePassage>;
+}> = ({ analysisId, request, onClose, load }) => {
   const [data, setData] = useState<SourcePassage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -20,8 +22,7 @@ export const SourcePanel: React.FC<{
     setData(null);
     setError(null);
     closeRef.current?.focus();
-    analysisApi
-      .getSource(analysisId, request)
+    (load ? load(request) : analysisApi.getSource(analysisId, request))
       .then((d) => !cancelled && setData(d))
       .catch((e: Error) => !cancelled && setError(e.message));
     return () => {

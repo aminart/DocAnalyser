@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { analysisApi } from './api';
 import { SourcePanel } from './SourcePanel';
-import { Analysis, Question, SourceRef, SourceRequest } from './types';
+import { Analysis, Question, SourcePassage, SourceRef, SourceRequest } from './types';
 import { Icons, shortDocName } from './ui';
 
 const CITATION = /\[\[([^[\]|]+?)\s*\|\s*([^[\]]+?)\]\]/g;
@@ -126,8 +126,51 @@ const scopeNote = (q: Question) => {
   return '';
 };
 
+/** Ce qu'on interroge : les documents d'une analyse, ou tout un dossier de l'historique. */
+export interface QuestionScope {
+  /** Change quand on interroge autre chose : la liste est relue. */
+  key: string;
+  title: string;
+  intro: React.ReactNode;
+  suggestions: string[];
+  initial?: Question[];
+  list: () => Promise<Question[]>;
+  ask: (question: string) => Promise<Question>;
+  clear: () => Promise<void>;
+  loadSource: (request: SourceRequest) => Promise<SourcePassage>;
+}
+
 export const QuestionsPanel: React.FC<{ analysis: Analysis; onCount?: (n: number) => void }> = ({ analysis, onCount }) => {
-  const [questions, setQuestions] = useState<Question[]>(analysis.questions ?? []);
+  const n = analysis.documents.length;
+  const scope: QuestionScope = {
+    key: analysis.id,
+    title: 'Questions sur les documents',
+    intro: (
+      <>
+        Les réponses s’appuient uniquement sur les {n > 1 ? `${n} documents` : 'documents'} de cette analyse, avec leurs
+        sources. Cliquez sur une source pour vérifier le passage d’origine.
+      </>
+    ),
+    suggestions: suggestionsFor(analysis),
+    initial: analysis.questions ?? [],
+    list: () => analysisApi.listQuestions(analysis.id),
+    ask: (q) => analysisApi.askQuestion(analysis.id, q),
+    clear: () => analysisApi.clearQuestions(analysis.id),
+    loadSource: (r) => analysisApi.getSource(analysis.id, r),
+  };
+  return (
+    <main className="mx-auto box-border flex max-w-[860px] flex-col gap-6 px-4 pb-24 sm:px-8 pt-8">
+      <QuestionsView scope={scope} onCount={onCount} />
+    </main>
+  );
+};
+
+export const QuestionsView: React.FC<{ scope: QuestionScope; onCount?: (n: number) => void; compactHeader?: boolean }> = ({
+  scope,
+  onCount,
+  compactHeader = false,
+}) => {
+  const [questions, setQuestions] = useState<Question[]>(scope.initial ?? []);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -138,14 +181,14 @@ export const QuestionsPanel: React.FC<{ analysis: Analysis; onCount?: (n: number
 
   useEffect(() => {
     let stopped = false;
-    analysisApi
-      .listQuestions(analysis.id)
+    scope
+      .list()
       .then((qs) => !stopped && setQuestions(qs))
       .catch(() => undefined);
     return () => {
       stopped = true;
     };
-  }, [analysis.id]);
+  }, [scope.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Suivi de la réponse en cours : elle s'écrit au fil de l'eau côté serveur.
   useEffect(() => {
@@ -153,7 +196,7 @@ export const QuestionsPanel: React.FC<{ analysis: Analysis; onCount?: (n: number
     let stopped = false;
     const timer = window.setInterval(async () => {
       try {
-        const qs = await analysisApi.listQuestions(analysis.id);
+        const qs = await scope.list();
         if (!stopped) setQuestions(qs);
       } catch {
         /* nouvel essai au prochain tour */
@@ -163,7 +206,7 @@ export const QuestionsPanel: React.FC<{ analysis: Analysis; onCount?: (n: number
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [analysis.id, running]);
+  }, [scope.key, running]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     onCount?.(questions.length);
@@ -180,7 +223,7 @@ export const QuestionsPanel: React.FC<{ analysis: Analysis; onCount?: (n: number
     setSending(true);
     setError(null);
     try {
-      const item = await analysisApi.askQuestion(analysis.id, question);
+      const item = await scope.ask(question);
       setQuestions((qs) => [...qs, item]);
       setDraft('');
     } catch (e) {
@@ -193,7 +236,7 @@ export const QuestionsPanel: React.FC<{ analysis: Analysis; onCount?: (n: number
 
   const clear = async () => {
     try {
-      await analysisApi.clearQuestions(analysis.id);
+      await scope.clear();
       setQuestions([]);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossible d’effacer les questions.');
@@ -208,21 +251,20 @@ export const QuestionsPanel: React.FC<{ analysis: Analysis; onCount?: (n: number
   };
 
   return (
-    <main className="mx-auto box-border flex max-w-[860px] flex-col gap-6 px-4 pb-24 sm:px-8 pt-8">
+    <>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
-          <h2 className="m-0 text-[22px] font-bold">Questions sur les documents</h2>
-          <p className="m-0 text-[15px] text-ink-muted">
-            Les réponses s’appuient uniquement sur les {analysis.documents.length > 1 ? `${analysis.documents.length} documents` : 'documents'}{' '}
-            de cette analyse, avec leurs sources. Cliquez sur une source pour vérifier le passage d’origine.
-          </p>
+          {!compactHeader && <h2 className="m-0 text-[22px] font-bold">{scope.title}</h2>}
+          <p className={`m-0 text-ink-muted ${compactHeader ? 'text-sm' : 'text-[15px]'}`}>{scope.intro}</p>
         </div>
         {questions.length > 0 && (
           <button
             type="button"
             onClick={clear}
             disabled={running}
-            className="min-h-11 rounded-[10px] border border-line-strong bg-surface px-4 font-semibold text-ink hover:bg-bg disabled:opacity-50"
+            className={`rounded-[10px] border border-line-strong bg-surface font-semibold text-ink hover:bg-bg disabled:opacity-50 ${
+              compactHeader ? 'min-h-8 px-3 text-[13px]' : 'min-h-11 px-4'
+            }`}
           >
             Effacer les questions
           </button>
@@ -233,7 +275,7 @@ export const QuestionsPanel: React.FC<{ analysis: Analysis; onCount?: (n: number
         <div className="flex flex-col gap-2.5">
           <span className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-body">Pour commencer</span>
           <div className="flex flex-wrap gap-2">
-            {suggestionsFor(analysis).map((s) => (
+            {scope.suggestions.map((s) => (
               <button
                 key={s}
                 type="button"
@@ -318,7 +360,7 @@ export const QuestionsPanel: React.FC<{ analysis: Analysis; onCount?: (n: number
         Réponses générées par un modèle de langage à partir des documents : vérifiez les points importants dans les sources.
       </p>
 
-      <SourcePanel analysisId={analysis.id} request={source} onClose={() => setSource(null)} />
-    </main>
+      <SourcePanel analysisId={scope.key} request={source} onClose={() => setSource(null)} load={scope.loadSource} />
+    </>
   );
 };

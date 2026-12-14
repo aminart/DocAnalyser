@@ -251,6 +251,18 @@ export interface AnalysisSummary {
   size_bytes: number;
 }
 
+/** Questions posées à tout un dossier, et ce qu'elles interrogent. */
+export interface FolderQuestions {
+  questions: Question[];
+  /** Analyses terminées du dossier (leurs synthèses sont interrogées, archivées comprises). */
+  analyses: number;
+  /** Documents d'origine encore disponibles (analyses non archivées). */
+  documents: number;
+  archived: number;
+  /** Quelques grands thèmes des analyses, pour les suggestions de départ. */
+  themes: string[];
+}
+
 /** Dossier de l'historique : une analyse est rangée dans un seul dossier, ou dans aucun. */
 export interface HistoryFolder {
   id: string;

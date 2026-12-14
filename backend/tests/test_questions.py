@@ -147,3 +147,51 @@ def test_routes_questions(fixtures_dir, gemini, monkeypatch):
         assert client.delete("/api/v2/analyses/qa-routes/questions").status_code == 204
         assert client.get("/api/v2/analyses/qa-routes/questions").json() == []
         assert client.get("/api/v2/analyses/inconnue/questions").status_code == 404
+
+
+def test_question_a_tout_un_dossier_documents_et_syntheses(fixtures_dir, gemini, monkeypatch):
+    """Le dossier est interrogé d'un coup : documents des analyses actives, synthèses de toutes (archivées comprises)."""
+    seen = []
+
+    async def fake_complete(spec, system, user, want_json=True, on_text=None):
+        seen.append(user)
+        return ("Le simulateur revient dans les entretiens [[parcours.txt | L4]] et la synthèse archivée le confirme "
+                "[[Synthèse – Archivée.md | L2]].")
+
+    monkeypatch.setattr(svc, "_complete", fake_complete)
+    folder = svc.create_folder("Projet questions")
+    parcours = svc.store_document((fixtures_dir / "entretiens_parcours.txt").read_bytes(), "parcours.txt")
+    cr = svc.store_document((fixtures_dir / "compte_rendu_6_sujets.txt").read_bytes(), "cr.txt")
+    active = _analysis([parcours], "qa-dossier-1")
+    archived = _analysis([cr], "qa-dossier-2")
+    archived.title, archived.markdown = "Archivée", "# Archivée\n\nLe simulateur de tarif est le point d'entrée principal."
+    ailleurs = _analysis([cr], "qa-dossier-3")  # hors du dossier : pas interrogée
+    for a in (active, archived):
+        svc.move_analysis(a, folder["id"])
+    svc.archive_analysis(archived)
+
+    client = TestClient(app, base_url="http://127.0.0.1")
+    info = client.get(f"/api/v2/folders/{folder['id']}/questions").json()
+    assert info["questions"] == [] and info["analyses"] == 2 and info["documents"] == 1 and info["archived"] == 1
+
+    async def go():
+        item = qa.ask_folder(folder["id"], "D'où viennent les participants ?")
+        await qa._TASKS[f"dossier:{folder['id']}"]
+        return item
+
+    item = asyncio.run(go())
+    assert item["status"] == "done", item["error"]
+    assert "simulateur de tarif" in seen[0] and "Synthèse – Archivée.md" in seen[0]
+    assert "compte_rendu" not in seen[0] and "[SOURCE: cr.txt" not in seen[0]  # document supprimé, autre analyse hors dossier
+    assert item["sources"] == [{"document": "parcours.txt", "location": "L4", "found": True},
+                               {"document": "Synthèse – Archivée.md", "location": "L2", "found": True}]
+    src = client.get(f"/api/v2/folders/{folder['id']}/source", params={"document": "Synthèse – Archivée.md", "location": "L2"})
+    assert src.status_code == 200 and any("simulateur" in ln["text"] for ln in src.json()["lines"])
+
+    svc.FOLDER_QUESTIONS.clear()
+    svc.FOLDERS.clear()
+    svc.load_history()  # les questions du dossier survivent au redémarrage
+    assert [q["question"] for q in qa.folder_questions(folder["id"])] == ["D'où viennent les participants ?"]
+    assert client.delete(f"/api/v2/folders/{folder['id']}/questions").status_code == 204
+    assert qa.folder_questions(folder["id"]) == []
+    assert ailleurs.id in svc.ANALYSES

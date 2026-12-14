@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { analysisApi } from './api';
-import { AnalysisStatus, AnalysisSummary, HistoryFolder } from './types';
+import { QuestionScope, QuestionsView } from './QuestionsPanel';
+import { AnalysisStatus, AnalysisSummary, FolderQuestions, HistoryFolder } from './types';
 import { FileBadge, extOf } from './ui';
 
 const STATUS: Record<AnalysisStatus, [string, string, string]> = {
@@ -42,6 +43,55 @@ const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCa
 const smallLink = 'min-h-8 rounded-md border-none bg-transparent px-2 text-[13px] font-semibold hover:bg-surface-3';
 const smallButton = 'min-h-8 rounded-lg border border-line-strong bg-surface px-3 text-[13px] font-semibold text-ink hover:bg-bg';
 const input = 'min-h-8 min-w-0 rounded-lg border border-line-strong bg-surface px-2.5 text-sm text-ink placeholder:text-ink-muted';
+
+/** Questions posées à tout le dossier : documents d'origine et synthèses de ses analyses terminées. */
+const FolderQuestionsView: React.FC<{ folder: HistoryFolder }> = ({ folder }) => {
+  const [info, setInfo] = useState<FolderQuestions | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setInfo(null);
+    setError(null);
+    analysisApi.listFolderQuestions(folder.id).then(setInfo).catch((e: Error) => setError(e.message));
+  }, [folder.id]);
+
+  if (error) return <p role="alert" className="m-0 text-sm text-danger-text">{error}</p>;
+  if (!info) return <div className="ad-shimmer h-32 rounded-[14px]" aria-label="Chargement des questions" />;
+  if (!info.analyses) {
+    return (
+      <div className="rounded-[14px] border border-dashed border-line-strong bg-surface px-6 py-10 text-center text-ink-muted">
+        Ce dossier ne contient encore aucune analyse terminée : rien à interroger.
+      </div>
+    );
+  }
+  const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`;
+  const scope: QuestionScope = {
+    key: `dossier:${folder.id}`,
+    title: `Questions sur « ${folder.name} »`,
+    intro: (
+      <>
+        Les réponses s’appuient sur les {plural(info.analyses, 'analyse')} terminée{info.analyses > 1 ? 's' : ''} du dossier :
+        leurs synthèses et {info.documents ? `leurs ${plural(info.documents, 'document')} d’origine` : 'aucun document d’origine'}
+        {info.archived ? ` (${plural(info.archived, 'analyse archivée')} : synthèse seule)` : ''}. Chaque affirmation cite sa source.
+      </>
+    ),
+    suggestions: [
+      ...info.themes.map((t) => `Que disent les analyses sur « ${t} » ?`),
+      'Quels constats reviennent dans plusieurs analyses ?',
+      'Sur quels points les analyses divergent-elles ?',
+    ],
+    initial: info.questions,
+    list: () => analysisApi.listFolderQuestions(folder.id).then((r) => r.questions),
+    ask: (q) => analysisApi.askFolderQuestion(folder.id, q),
+    clear: () => analysisApi.clearFolderQuestions(folder.id),
+    loadSource: (req) => analysisApi.getFolderSource(folder.id, req),
+  };
+  return (
+    <div className="flex flex-col gap-5">
+      <QuestionsView scope={scope} compactHeader />
+    </div>
+  );
+};
 
 /** Champ de nom de dossier : Entrée valide, Échap annule. */
 const NameField: React.FC<{ initial?: string; label: string; onSave: (name: string) => void; onCancel: () => void }> = ({
@@ -98,6 +148,7 @@ export const HistoryScreen: React.FC<{
   const [archiving, setArchiving] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
 
   const fail = (e: unknown, fallback: string) => setError(e instanceof Error ? e.message : fallback);
 
@@ -185,6 +236,7 @@ export const HistoryScreen: React.FC<{
 
   const choose = (f: string) => {
     setFilter(f);
+    setAsking(false);
     setRenaming(false);
     setConfirmFolder(false);
   };
@@ -316,6 +368,18 @@ export const HistoryScreen: React.FC<{
             )}
             {current && !renaming && !confirmFolder && (
               <span className="flex items-center">
+                <button
+                  type="button"
+                  aria-pressed={asking}
+                  onClick={() => {
+                    setAsking((v) => !v);
+                    setCleaning(false);
+                    clearSelection();
+                  }}
+                  className={`${smallButton} mr-1 ${asking ? 'bg-accent-soft text-accent-ink' : ''}`}
+                >
+                  {asking ? 'Voir les analyses' : 'Poser une question au dossier'}
+                </button>
                 <button type="button" onClick={() => setRenaming(true)} className={`${smallLink} text-ink-muted hover:text-ink`}>
                   Renommer
                 </button>
@@ -324,6 +388,8 @@ export const HistoryScreen: React.FC<{
                 </button>
               </span>
             )}
+            {!asking && (
+            <>
             <button
               type="button"
               aria-expanded={cleaning}
@@ -343,9 +409,13 @@ export const HistoryScreen: React.FC<{
               aria-label="Rechercher une analyse"
               className="min-h-8 w-full max-w-[240px] rounded-full border border-line-strong bg-surface px-3 text-[13px] text-ink placeholder:text-ink-muted"
             />
+            </>
+            )}
           </div>
 
-          {cleaning && (
+          {asking && current && <FolderQuestionsView folder={current} />}
+
+          {!asking && cleaning && (
             <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-sm">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 text-ink-body">Sélectionner :</span>
@@ -423,8 +493,8 @@ export const HistoryScreen: React.FC<{
             </div>
           )}
 
-          {!items && !error && <div className="ad-shimmer h-40 rounded-[14px]" aria-label="Chargement de l'historique" />}
-          {items && shown.length === 0 && (
+          {!asking && !items && !error && <div className="ad-shimmer h-40 rounded-[14px]" aria-label="Chargement de l'historique" />}
+          {!asking && items && shown.length === 0 && (
             <div className="rounded-[14px] border border-dashed border-line-strong bg-surface px-6 py-10 text-center text-ink-muted">
               {items.length === 0
                 ? 'Aucune analyse pour l’instant.'
@@ -438,7 +508,7 @@ export const HistoryScreen: React.FC<{
             </div>
           )}
 
-          {shown.length > 0 && (
+          {!asking && shown.length > 0 && (
             <ul className="m-0 list-none overflow-hidden rounded-[14px] border border-line bg-surface p-0">
               {shown.map((it) => {
                 const [label, bg, fg] = STATUS[it.status];

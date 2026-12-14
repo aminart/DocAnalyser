@@ -1,6 +1,6 @@
 import {
   Analysis, AnalysisLevel, AnalysisTemplate, Question, AnalysisSummary, AnalysisMode, ConnectionForm, ConnectionsState,
-  ConnectionTest, CustomSpec, HistoryFolder, ModelInfo, SourcePassage, SourceRequest, TemplateImport, TemplateMeta, UploadedDocument,
+  ConnectionTest, CustomSpec, FolderQuestions, HistoryFolder, ModelInfo, SourcePassage, SourceRequest, TemplateImport, TemplateMeta, UploadedDocument,
 } from './types';
 
 // Même origine : le backend sert l'interface (et Vite relaie /api en développement, voir vite.config.ts).
@@ -103,6 +103,24 @@ export const analysisApi = {
     const res = await fetch(`${API_BASE}/folders/${id}`, { method: 'DELETE' }).catch(() => null);
     if (!res || !res.ok) throw new Error('Impossible de supprimer ce dossier.');
   },
+
+  /** Questions posées à tout le dossier (documents et synthèses de ses analyses terminées). */
+  listFolderQuestions: (id: string) => request<FolderQuestions>(`/folders/${id}/questions`),
+
+  askFolderQuestion: (id: string, question: string) =>
+    request<Question>(`/folders/${id}/questions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question }),
+    }),
+
+  async clearFolderQuestions(id: string): Promise<void> {
+    const res = await fetch(`${API_BASE}/folders/${id}/questions`, { method: 'DELETE' }).catch(() => null);
+    if (!res || !res.ok) throw new Error('Impossible d’effacer les questions.');
+  },
+
+  getFolderSource: (id: string, req: SourceRequest) =>
+    request<SourcePassage>(`/folders/${id}/source?${new URLSearchParams({ ...req })}`),
 
   /** Range l'analyse dans un dossier ; null = sans dossier. */
   moveAnalysis: (id: string, folderId: string | null) =>

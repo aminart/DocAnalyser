@@ -243,6 +243,47 @@ async def delete_folder(folder_id: str) -> Response:
     return Response(status_code=204)
 
 
+class QuestionCreate(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+
+
+def _folder(folder_id: str) -> str:
+    if folder_id not in svc.FOLDERS:
+        raise HTTPException(status_code=404, detail="Ce dossier n'existe plus.")
+    return folder_id
+
+
+@router.get("/folders/{folder_id}/questions")
+async def list_folder_questions(folder_id: str) -> dict:
+    """Questions posées à tout le dossier, et ce qu'elles interrogent (analyses terminées, documents, synthèses)."""
+    folder_id = _folder(folder_id)
+    return {"questions": qa_service.folder_questions(folder_id), **qa_service.folder_info(folder_id)}
+
+
+@router.post("/folders/{folder_id}/questions", status_code=202)
+async def ask_folder_question(folder_id: str, payload: QuestionCreate) -> dict:
+    """Question à toutes les analyses terminées du dossier : leurs documents d'origine et leurs synthèses."""
+    try:
+        return qa_service.ask_folder(_folder(folder_id), payload.question)
+    except qa_service.QuestionBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except svc.AnalysisError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/folders/{folder_id}/questions", status_code=204)
+async def clear_folder_questions(folder_id: str) -> Response:
+    qa_service.clear_folder(_folder(folder_id))
+    return Response(status_code=204)
+
+
+@router.get("/folders/{folder_id}/source")
+async def get_folder_source(folder_id: str, document: str = "", location: str = "", text: str = "") -> dict:
+    """Passage d'origine d'une source citée dans une réponse sur le dossier."""
+    _, docs = qa_service.folder_corpus(_folder(folder_id))
+    return _source_in(docs, document, location, text)
+
+
 @router.put("/analyses/{analysis_id}/folder")
 async def move_analysis(analysis_id: str, payload: FolderMove) -> dict:
     analysis = _get(analysis_id)
@@ -283,10 +324,6 @@ async def delete_analysis(analysis_id: str) -> Response:
     return Response(status_code=204)
 
 
-class QuestionCreate(BaseModel):
-    question: str = Field(min_length=1, max_length=2000)
-
-
 @router.get("/analyses/{analysis_id}/questions")
 async def list_questions(analysis_id: str) -> list[dict]:
     """Questions posées sur les documents de l'analyse ; une réponse en cours s'y écrit au fil de l'eau."""
@@ -319,12 +356,19 @@ async def get_source(analysis_id: str, document: str = "", location: str = "", t
     analysis = _get(analysis_id)
     if analysis.archived:
         raise HTTPException(status_code=410, detail="Analyse archivée : ses documents d'origine ont été supprimés.")
+    return _source_in(analysis.documents, document, location, text)
+
+
+def _source_in(documents: list, document: str, location: str, text: str) -> dict:
+    """Sans document (verbatim dont la source n'est pas précisée), on cherche dans tous les documents."""
     text = text[:2000]
+    if not documents:
+        raise HTTPException(status_code=404, detail="Aucun document à consulter.")
     if not document:
-        candidates = [(d, passage(d, "", text)) for d in analysis.documents]
+        candidates = [(d, passage(d, "", text)) for d in documents]
         doc, found = max(candidates, key=lambda c: (bool(c[1]["lines"]), c[1]["score"]))
         return {"document": doc.name, "location": "", **found}
-    doc = next((d for d in analysis.documents if d.name == document), None)
+    doc = next((d for d in documents if d.name == document), None)
     if not doc:
         raise HTTPException(status_code=404, detail="Ce document ne fait pas partie de l'analyse.")
     return {"document": doc.name, "location": location, **passage(doc, location, text)}
