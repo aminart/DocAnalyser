@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.services import analysis_service as svc
-from app.services import custom_service, deepen_service, pptx_export, qa_service, slides_service
+from app.services import custom_service, deepen_service, folder_service, pptx_export, qa_service, slides_service
 from app.services import store
 from app.services.export_service import markdown_to_docx, markdown_to_html, markdown_to_pdf
 from app.services.report_markdown import without_annex
@@ -251,6 +251,43 @@ def _folder(folder_id: str) -> str:
     if folder_id not in svc.FOLDERS:
         raise HTTPException(status_code=404, detail="Ce dossier n'existe plus.")
     return folder_id
+
+
+@router.get("/folders/{folder_id}/overview")
+async def folder_overview(folder_id: str) -> dict:
+    """Vue d'ensemble : chiffres du dossier, thèmes de chaque analyse, synthèse croisée enregistrée."""
+    return folder_service.overview(_folder(folder_id))
+
+
+@router.post("/folders/{folder_id}/synthesis", status_code=202)
+async def start_folder_synthesis(folder_id: str) -> dict:
+    """Lance (ou refait) la synthèse croisée des analyses terminées du dossier."""
+    try:
+        return folder_service.start_synthesis(_folder(folder_id))
+    except svc.AnalysisError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/folders/{folder_id}/synthesis/export")
+async def export_folder_synthesis(folder_id: str, format: Literal["md", "docx", "pdf", "html"] = "md") -> Response:
+    synthesis = svc.FOLDER_SYNTHESES.get(_folder(folder_id))
+    if not synthesis or not synthesis.get("themes"):
+        raise HTTPException(status_code=400, detail="La synthèse du dossier n'a pas encore été faite.")
+    name = svc.FOLDERS[folder_id]["name"]
+    title = f"Synthèse du dossier {name}"
+    markdown = folder_service.to_markdown(name, synthesis)
+    if format == "md":
+        content, media = markdown.encode("utf-8"), "text/markdown; charset=utf-8"
+    elif format == "docx":
+        content = markdown_to_docx(title, markdown)
+        media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    elif format == "html":
+        content, media = markdown_to_html(title, markdown), "text/html; charset=utf-8"
+    else:
+        content, media = markdown_to_pdf(title, markdown), "application/pdf"
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", title).strip("_")[:60] or "synthese_dossier"
+    return Response(content=content, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{slug}.{format}"'})
 
 
 @router.get("/folders/{folder_id}/questions")

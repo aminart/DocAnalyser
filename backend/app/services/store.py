@@ -42,6 +42,9 @@ def _db() -> sqlite3.Connection:
             CREATE TABLE IF NOT EXISTS folder_questions (
                 folder_id TEXT PRIMARY KEY, data TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS folder_syntheses (
+                folder_id TEXT PRIMARY KEY, data TEXT NOT NULL
+            );
         """)
     return _conn
 
@@ -136,6 +139,17 @@ def save_folder(folder: dict) -> None:
 def delete_folder(folder_id: str) -> None:
     _write("DELETE FROM folders WHERE id = ?", (folder_id,))
     _write("DELETE FROM folder_questions WHERE folder_id = ?", (folder_id,))
+    _write("DELETE FROM folder_syntheses WHERE folder_id = ?", (folder_id,))
+
+
+def save_folder_synthesis(folder_id: str, synthesis: dict) -> None:
+    _write("INSERT OR REPLACE INTO folder_syntheses VALUES (?, ?)", (folder_id, json.dumps(synthesis, ensure_ascii=False)))
+
+
+def load_folder_syntheses() -> dict[str, dict]:
+    with _lock:
+        rows = _db().execute("SELECT folder_id, data FROM folder_syntheses").fetchall()
+    return {folder_id: json.loads(raw) for folder_id, raw in rows}
 
 
 def save_folder_questions(folder_id: str, questions: list[dict]) -> None:

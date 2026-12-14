@@ -1,0 +1,212 @@
+"""Vue d'ensemble d'un dossier de l'historique.
+
+1. Les chiffres du dossier et les thèmes de chaque analyse, calculés sans le modèle (instantané).
+2. La synthèse croisée, à la demande : le modèle lit les synthèses des analyses terminées du dossier (pas les
+   documents d'origine, qui n'existent plus pour une analyse archivée) et en tire les thèmes communs, avec les
+   analyses qui les portent, les points d'accord, les divergences et les recommandations réunies.
+   Elle est enregistrée avec le dossier, se refait à la demande et s'exporte comme une synthèse.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any
+
+from app.services import analysis_service as svc
+from app.services import qa_service, store
+
+if TYPE_CHECKING:
+    from app.services.analysis_service import Analysis, ModelSpec
+
+logger = logging.getLogger("analyse")
+
+MAX_ANALYSES = 20  # au-delà, les plus récentes : la requête doit tenir dans la fenêtre du modèle
+POINTS_PER_THEME = 6
+_TASKS: dict[str, asyncio.Task] = {}
+
+
+def _done(folder_id: str) -> list["Analysis"]:
+    return sorted((a for a in svc.ANALYSES.values() if a.folder_id == folder_id and a.status == "done" and a.result),
+                  key=lambda a: a.created_at)
+
+
+def _sections(a: "Analysis") -> list[dict[str, Any]]:
+    """Grandes parties de la synthèse : thèmes, ou étapes d'un parcours."""
+    r = a.result or {}
+    if r.get("kind") == "journey":
+        return [{"title": p.get("name", ""), "points": [*p.get("frictions", []), *p.get("opportunities", [])],
+                 "sources": 0} for p in r.get("phases", [])]
+    return [{"title": t.get("title", ""), "summary": t.get("summary", ""),
+             "points": [p.get("lead", "") for p in t.get("points", [])],
+             "sources": sum(len(p.get("sources", [])) for p in t.get("points", []))} for t in r.get("themes", [])]
+
+
+def _actions(a: "Analysis") -> list[str]:
+    r = a.result or {}
+    if r.get("kind") == "journey":
+        return [p.get("title", "") for p in r.get("priorities", [])]
+    return [x.get("title", "") for x in r.get("actions", [])]
+
+
+def overview(folder_id: str) -> dict[str, Any]:
+    """Chiffres du dossier, thèmes de chaque analyse et synthèse croisée enregistrée (sans appel au modèle)."""
+    analyses = _done(folder_id)
+    doc_names = {d.name for a in analyses for d in a.documents}
+    sections = [(a, _sections(a)) for a in analyses]
+    synthesis = svc.FOLDER_SYNTHESES.get(folder_id)
+    if synthesis:
+        current = {a.id: a.created_at.isoformat() for a in analyses}
+        used = set(synthesis.get("analysis_ids", []))
+        synthesis = {**synthesis, "stale": used != set(current)}
+    return {
+        "analyses": [{
+            "id": a.id, "title": a.title or a.mode_label, "created_at": a.created_at.isoformat(),
+            "mode_label": a.mode_label, "documents": len(a.documents), "archived": a.archived,
+            "sections": [s["title"] for s in secs],
+        } for a, secs in sections],
+        "stats": {
+            "analyses": len(analyses),
+            "documents": len(doc_names),
+            "themes": sum(len(secs) for _, secs in sections),
+            "points": sum(len(s["points"]) for _, secs in sections for s in secs),
+            "sources": sum(s["sources"] for _, secs in sections for s in secs),
+            "first": analyses[0].created_at.isoformat() if analyses else None,
+            "last": analyses[-1].created_at.isoformat() if analyses else None,
+        },
+        "synthesis": synthesis,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Synthèse croisée
+# ---------------------------------------------------------------------------
+
+PROMPT = """Tu croises plusieurs analyses documentaires d'un même projet pour en faire une vue d'ensemble.
+Chaque analyse est numérotée [A1], [A2]… et résumée par ses thèmes, leurs points clés et ses recommandations.
+
+Règles :
+- Ne t'appuie que sur ce qui est fourni. N'invente aucun fait, chiffre ni nom.
+- Thèmes communs : regroupe les thèmes qui parlent de la même chose d'une analyse à l'autre, même formulés autrement. Donne d'abord ceux que portent le plus d'analyses. Un thème propre à une seule analyse n'est retenu que s'il est important. 3 à 8 thèmes.
+- Pour chaque thème, liste les numéros des analyses qui l'abordent vraiment.
+- Points d'accord : constats partagés par plusieurs analyses. Divergences : constats qui se contredisent ou diffèrent nettement d'une analyse à l'autre, en disant qui dit quoi.
+- Recommandations : fusionne celles qui se recoupent ; indique les analyses d'où elles viennent.
+- Phrases courtes, dans la langue des analyses.
+
+Réponds uniquement avec un objet JSON :
+{"summary": "2 phrases au plus",
+ "themes": [{"title": "...", "description": "une phrase", "analyses": [1, 2]}],
+ "agreements": ["..."],
+ "divergences": [{"text": "...", "analyses": [1, 3]}],
+ "recommendations": [{"title": "...", "analyses": [1, 2]}]}"""
+
+
+def _brief(i: int, a: "Analysis") -> str:
+    r = a.result or {}
+    lines = [f"[A{i}] {a.title or a.mode_label} ({a.mode_label}, {a.created_at:%d/%m/%Y})"]
+    if r.get("brief"):
+        lines.append(f"En bref : {r['brief']}")
+    for s in _sections(a):
+        lines.append(f"- Thème : {s['title']}" + (f" — {s['summary']}" if s.get("summary") else ""))
+        lines += [f"  • {p}" for p in s["points"][:POINTS_PER_THEME] if p]
+    actions = [x for x in _actions(a) if x]
+    if actions:
+        lines.append("Recommandations : " + " ; ".join(actions))
+    return "\n".join(lines)
+
+
+def _indexes(raw: Any, n: int) -> list[int]:
+    out = []
+    for x in raw if isinstance(raw, list) else []:
+        try:
+            k = int(str(x).lstrip("Aa"))
+        except ValueError:
+            continue
+        if 1 <= k <= n and k - 1 not in out:
+            out.append(k - 1)
+    return sorted(out)
+
+
+def _normalize(data: dict[str, Any], analyses: list["Analysis"]) -> dict[str, Any]:
+    n, s = len(analyses), svc._s
+    themes = [{"title": s(t.get("title")), "description": s(t.get("description")), "analyses": _indexes(t.get("analyses"), n)}
+              for t in data.get("themes") or [] if isinstance(t, dict) and s(t.get("title"))]
+    if not themes:
+        raise svc.AnalysisError("Le modèle n'a dégagé aucun thème commun : réessayez avec « Refaire ».")
+    themes.sort(key=lambda t: -len(t["analyses"]))
+    return {
+        "summary": s(data.get("summary")),
+        "themes": themes,
+        "agreements": [s(x) for x in data.get("agreements") or [] if s(x)],
+        "divergences": [{"text": s(d.get("text")), "analyses": _indexes(d.get("analyses"), n)}
+                        for d in data.get("divergences") or [] if isinstance(d, dict) and s(d.get("text"))],
+        "recommendations": [{"title": s(r.get("title")), "analyses": _indexes(r.get("analyses"), n)}
+                            for r in data.get("recommendations") or [] if isinstance(r, dict) and s(r.get("title"))],
+    }
+
+
+def start_synthesis(folder_id: str) -> dict[str, Any]:
+    analyses = _done(folder_id)[-MAX_ANALYSES:]
+    if len(analyses) < 2:
+        raise svc.AnalysisError("Il faut au moins deux analyses terminées dans le dossier pour les croiser.")
+    current = svc.FOLDER_SYNTHESES.get(folder_id) or {}
+    if current.get("status") == "running":
+        raise svc.AnalysisError("La synthèse du dossier est déjà en cours.")
+    spec = qa_service._folder_model(analyses)
+    synthesis = {**current, "status": "running", "error": None, "model_name": spec.name}
+    svc.FOLDER_SYNTHESES[folder_id] = synthesis
+    _TASKS[folder_id] = asyncio.create_task(_run(folder_id, analyses, synthesis, spec))
+    return synthesis
+
+
+async def _run(folder_id: str, analyses: list["Analysis"], synthesis: dict[str, Any], spec: "ModelSpec") -> None:
+    user = "\n\n".join(_brief(i, a) for i, a in enumerate(analyses, start=1))
+    try:
+        raw, used = await qa_service._complete(svc.fallback_chain(spec), PROMPT, user, want_json=True)
+        result = _normalize(svc._parse_json(raw), analyses)
+        synthesis.clear()
+        synthesis.update({
+            "status": "done", "error": None, "model_name": used.name,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "analysis_ids": [a.id for a in analyses],
+            "analysis_titles": [a.title or a.mode_label for a in analyses],
+            **result,
+        })
+    except asyncio.CancelledError:
+        synthesis.update(status="failed", error="Synthèse annulée.")
+    except svc.AnalysisError as exc:
+        synthesis.update(status="failed", error=str(exc))
+    except Exception as exc:  # noqa: BLE001 : erreur inattendue, affichée telle quelle
+        logger.exception("Synthèse de dossier : erreur inattendue")
+        synthesis.update(status="failed", error=f"Erreur inattendue : {str(exc)[:300]}")
+    finally:
+        _TASKS.pop(folder_id, None)
+        if folder_id in svc.FOLDERS:
+            store.save_folder_synthesis(folder_id, synthesis)
+
+
+def to_markdown(folder_name: str, synthesis: dict[str, Any]) -> str:
+    """Synthèse croisée en Markdown, pour les exports (Word, PDF, page web, Markdown)."""
+    titles = synthesis.get("analysis_titles", [])
+
+    def names(idx: list[int]) -> str:
+        return ", ".join(titles[i] for i in idx if i < len(titles))
+
+    out = [f"_Synthèse croisée de {len(titles)} analyses du dossier « {folder_name} »_", ""]
+    if synthesis.get("summary"):
+        out += [synthesis["summary"], ""]
+    out += ["## Thèmes communs", ""]
+    for t in synthesis.get("themes", []):
+        out.append(f"- **{t['title']}**" + (f" : {t['description']}" if t.get("description") else "")
+                   + (f" _({names(t['analyses'])})_" if t.get("analyses") else ""))
+    if synthesis.get("agreements"):
+        out += ["", "## Points d'accord", ""] + [f"- {x}" for x in synthesis["agreements"]]
+    if synthesis.get("divergences"):
+        out += ["", "## Divergences", ""] + [
+            f"- {d['text']}" + (f" _({names(d['analyses'])})_" if d.get("analyses") else "") for d in synthesis["divergences"]]
+    if synthesis.get("recommendations"):
+        out += ["", "## Recommandations réunies", ""] + [
+            f"{i}. {r['title']}" + (f" _({names(r['analyses'])})_" if r.get("analyses") else "")
+            for i, r in enumerate(synthesis["recommendations"], start=1)]
+    out += ["", "## Analyses croisées", ""] + [f"- {t}" for t in titles]
+    return "\n".join(out) + "\n"

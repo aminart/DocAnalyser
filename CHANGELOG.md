@@ -33,6 +33,14 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
   est celui de l'analyse la plus récente du dossier. `GET/POST/DELETE /api/v2/folders/{id}/questions`,
   `GET /api/v2/folders/{id}/source`.
 
+- Vue d'ensemble d'un dossier (onglets « Vue d'ensemble », « Analyses », « Questions ») : chiffres du dossier
+  (analyses, documents, thèmes, points clés, sources citées, période) et thèmes de chaque analyse côte à côte,
+  sans appel au modèle. « Faire la synthèse du dossier » croise les synthèses des analyses terminées : résumé,
+  thèmes communs avec les analyses qui les portent, points d'accord, divergences et recommandations réunies.
+  Enregistrée avec le dossier, signalée « à refaire » quand le dossier change, exportable en Word, PDF, page web
+  ou Markdown. `GET /api/v2/folders/{id}/overview`, `POST /api/v2/folders/{id}/synthesis`,
+  `GET /api/v2/folders/{id}/synthesis/export`.
+
 ### Modifié
 
 - Historique plus compact : une ligne par analyse (titre, date, mode, modèle, documents) au lieu d'une grande

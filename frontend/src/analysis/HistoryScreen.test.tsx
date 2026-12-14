@@ -14,6 +14,9 @@ vi.mock('./api', () => ({
     deleteAnalysis: vi.fn(),
     archiveAnalysis: vi.fn(),
     listFolderQuestions: vi.fn(),
+    folderOverview: vi.fn(() => Promise.resolve({ analyses: [], stats: { analyses: 0, documents: 0, themes: 0, points: 0, sources: 0, first: null, last: null }, synthesis: null })),
+    startFolderSynthesis: vi.fn(),
+    folderSynthesisExportUrl: vi.fn(() => '#'),
     askFolderQuestion: vi.fn(),
     clearFolderQuestions: vi.fn(),
     getFolderSource: vi.fn(),
@@ -43,6 +46,7 @@ describe('HistoryScreen', () => {
     const nav = screen.getByRole('navigation', { name: 'Dossiers' });
     await screen.findByText('Atelier client');
     fireEvent.click(within(nav).getByRole('button', { name: /Projet RH/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Analyses/ }));
     expect(screen.queryByText('Atelier client')).toBeNull();
     expect(screen.getByText('Entretiens RH')).toBeTruthy();
 
@@ -133,7 +137,7 @@ describe('HistoryScreen', () => {
 
     const nav = screen.getByRole('navigation', { name: 'Dossiers' });
     fireEvent.click(await within(nav).findByRole('button', { name: /Projet RH/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Poser une question au dossier' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Questions' }));
     expect(await screen.findByText(/2 analyses terminées/)).toBeTruthy();
     expect(screen.getByText(/1 analyse archivée : synthèse seule/)).toBeTruthy();
     expect(screen.queryByText('Entretiens RH')).toBeNull();
@@ -142,7 +146,46 @@ describe('HistoryScreen', () => {
     await waitFor(() => expect(api.askFolderQuestion).toHaveBeenCalledWith('f-rh', 'Que disent les analyses sur « Accueil » ?'));
     expect(await screen.findByText(/Les accès tardent/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Voir les analyses' }));
+    fireEvent.click(screen.getByRole('tab', { name: /Analyses/ }));
     expect(screen.getByText('Entretiens RH')).toBeTruthy();
+  });
+
+  it('vue d’ensemble : chiffres, thèmes de chaque analyse, puis synthèse croisée à la demande', async () => {
+    api.listAnalyses.mockResolvedValue([item('a1', 'Parcours', 'f-rh'), item('a2', 'Freins', 'f-rh')]);
+    api.listFolders.mockResolvedValue([rh]);
+    const base = {
+      analyses: [
+        { id: 'a1', title: 'Parcours', created_at: '2026-12-01T10:00:00Z', mode_label: 'Flux', documents: 2, archived: false, sections: ['Premier jour'] },
+        { id: 'a2', title: 'Freins', created_at: '2026-12-03T10:00:00Z', mode_label: 'Globale', documents: 1, archived: true, sections: ['Tutorat'] },
+      ],
+      stats: { analyses: 2, documents: 3, themes: 2, points: 9, sources: 14, first: '2026-12-01T10:00:00Z', last: '2026-12-03T10:00:00Z' },
+      synthesis: null,
+    };
+    api.folderOverview.mockResolvedValueOnce(base).mockResolvedValue({
+      ...base,
+      synthesis: {
+        status: 'done', error: null, model_name: 'qwen', created_at: '2026-12-14T19:00:00Z', analysis_titles: ['Parcours', 'Freins'],
+        stale: false, summary: 'Le premier jour pose problème.', themes: [{ title: 'Accès', description: 'En retard.', analyses: [0, 1] }],
+        agreements: ['Le premier jour compte.'], divergences: [], recommendations: [{ title: 'Préparer la veille', analyses: [0, 1] }],
+      },
+    });
+    api.startFolderSynthesis.mockResolvedValue({ status: 'running', error: null, model_name: 'qwen' });
+    const onOpen = vi.fn();
+    render(<HistoryScreen onOpen={onOpen} onNew={vi.fn()} onDeleted={vi.fn()} />);
+
+    const nav = screen.getByRole('navigation', { name: 'Dossiers' });
+    fireEvent.click(await within(nav).findByRole('button', { name: /Projet RH/ }));
+    expect(await screen.findByText('points clés')).toBeTruthy();
+    expect(screen.getByText('Premier jour')).toBeTruthy();
+    expect(screen.getByText(/archivée/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Faire la synthèse du dossier' }));
+    await waitFor(() => expect(api.startFolderSynthesis).toHaveBeenCalledWith('f-rh'));
+    expect(await screen.findByText('Le premier jour pose problème.', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Freins : aborde ce thème' })).toBeTruthy();
+    expect(screen.getByText('Préparer la veille')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Parcours/ }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }));
   });
 });

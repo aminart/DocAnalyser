@@ -1,6 +1,6 @@
 import {
   Analysis, AnalysisLevel, AnalysisTemplate, Question, AnalysisSummary, AnalysisMode, ConnectionForm, ConnectionsState,
-  ConnectionTest, CustomSpec, FolderQuestions, HistoryFolder, ModelInfo, SourcePassage, SourceRequest, TemplateImport, TemplateMeta, UploadedDocument,
+  ConnectionTest, CustomSpec, FolderOverview, FolderQuestions, FolderSynthesis, HistoryFolder, ModelInfo, SourcePassage, SourceRequest, TemplateImport, TemplateMeta, UploadedDocument,
 } from './types';
 
 // Même origine : le backend sert l'interface (et Vite relaie /api en développement, voir vite.config.ts).
@@ -103,6 +103,15 @@ export const analysisApi = {
     const res = await fetch(`${API_BASE}/folders/${id}`, { method: 'DELETE' }).catch(() => null);
     if (!res || !res.ok) throw new Error('Impossible de supprimer ce dossier.');
   },
+
+  /** Vue d'ensemble d'un dossier (sans appel au modèle). */
+  folderOverview: (id: string) => request<FolderOverview>(`/folders/${id}/overview`),
+
+  /** Lance (ou refait) la synthèse croisée des analyses terminées du dossier. */
+  startFolderSynthesis: (id: string) => request<FolderSynthesis>(`/folders/${id}/synthesis`, { method: 'POST' }),
+
+  folderSynthesisExportUrl: (id: string, format: 'md' | 'docx' | 'pdf' | 'html') =>
+    `${API_BASE}/folders/${id}/synthesis/export?format=${format}`,
 
   /** Questions posées à tout le dossier (documents et synthèses de ses analyses terminées). */
   listFolderQuestions: (id: string) => request<FolderQuestions>(`/folders/${id}/questions`),

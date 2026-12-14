@@ -750,6 +750,12 @@ def load_history() -> None:
             if q.get("status") == "running":  # réponse en cours au moment de l'arrêt
                 q["status"], q["error"] = "failed", "Réponse interrompue par un redémarrage du serveur. Posez à nouveau la question."
         FOLDER_QUESTIONS[folder_id] = questions
+    for folder_id, synthesis in store.load_folder_syntheses().items():
+        if folder_id not in FOLDERS:
+            continue
+        if synthesis.get("status") == "running":  # synthèse en cours au moment de l'arrêt
+            synthesis.update(status="failed", error="Synthèse interrompue par un redémarrage du serveur. Relancez-la.")
+        FOLDER_SYNTHESES[folder_id] = synthesis
     for a in analyses.values():
         if a.folder_id and a.folder_id not in FOLDERS:  # dossier disparu : l'analyse revient « sans dossier »
             a.folder_id = ""
@@ -762,6 +768,8 @@ def load_history() -> None:
 FOLDERS: dict[str, dict[str, Any]] = {}
 # Questions posées à tout un dossier (qa_service.ask_folder), par dossier
 FOLDER_QUESTIONS: dict[str, list[dict[str, Any]]] = {}
+# Synthèse croisée des analyses d'un dossier (folder_service), par dossier
+FOLDER_SYNTHESES: dict[str, dict[str, Any]] = {}
 MAX_FOLDER_NAME = 60
 
 
@@ -802,6 +810,7 @@ def delete_folder(folder_id: str) -> None:
     """Supprime le dossier ; ses analyses sont gardées et reviennent « sans dossier »."""
     FOLDERS.pop(folder_id, None)
     FOLDER_QUESTIONS.pop(folder_id, None)
+    FOLDER_SYNTHESES.pop(folder_id, None)
     store.delete_folder(folder_id)
     for a in ANALYSES.values():
         if a.folder_id == folder_id:
