@@ -271,6 +271,7 @@ La CI GitHub lance les trois : tests backend, tests de l'interface, tests de bou
 - `GET|POST /api/v2/templates`, `PUT|DELETE /api/v2/templates/{id}` : modèles d'analyse enregistrés
 - `GET /api/v2/templates/{id}/export`, `GET /api/v2/templates/export`, `POST /api/v2/templates/import` : partage des modèles d'analyse (fichiers `.docanalyse.json`)
 - `GET /api/v2/analyses` : historique
+- `GET/POST /api/v2/folders`, `PUT/DELETE /api/v2/folders/{id}` : dossiers de l'historique ; `PUT /api/v2/analyses/{id}/folder` : ranger une analyse (`folder_id`, `null` = sans dossier)
 - `POST /api/v2/analyses/{id}/cancel` : annulation
 - `DELETE /api/v2/analyses/{id}` : suppression (avec les documents qui ne servent plus)
 - `GET /api/v2/analyses/{id}/source?document=&location=&text=` : passage d'origine d'une source, lignes concernées surlignées
@@ -281,4 +282,4 @@ La CI GitHub lance les trois : tests backend, tests de l'interface, tests de bou
 
 ## 6. Historique et données
 
-Documents importés et analyses sont enregistrés dans `backend/data/` (base SQLite `analyses.db` et fichiers d'origine). Ce dossier est exclu de git, car il contient des données confidentielles. L'écran **Historique** permet de rouvrir ou de supprimer une analyse. Supprimer une analyse efface aussi ses documents s'ils ne servent à aucune autre. Un document importé mais jamais analysé est effacé au bout de 24 h. Une analyse en cours lors d'un arrêt du backend est marquée comme interrompue au redémarrage.
+Documents importés et analyses sont enregistrés dans `backend/data/` (base SQLite `analyses.db` et fichiers d'origine). Ce dossier est exclu de git, car il contient des données confidentielles. L'écran **Historique** permet de rouvrir ou de supprimer une analyse, de la retrouver par une recherche, et de la ranger dans un **dossier** (thème, projet) : une analyse va dans un seul dossier, choisi dans son menu « Dossier » ou dès le lancement (« Ranger dans »). Supprimer un dossier garde ses analyses, qui reviennent « sans dossier ». Supprimer une analyse efface aussi ses documents s'ils ne servent à aucune autre. Un document importé mais jamais analysé est effacé au bout de 24 h. Une analyse en cours lors d'un arrêt du backend est marquée comme interrompue au redémarrage.

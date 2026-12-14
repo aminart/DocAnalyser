@@ -61,6 +61,8 @@ export const App: React.FC = () => {
   const importFini = useCallback(() => { if (window.location.hash.startsWith('#/importer/')) go('#/'); }, []);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Dossier proposé d'office à la prochaine analyse (« Nouvelle analyse » lancée depuis un dossier de l'historique)
+  const [newFolder, setNewFolder] = useState('');
   const [lastId, setLastId] = useState<string | null>(readLast);
   const [questionCount, setQuestionCount] = useState(0);
   const [retrying, setRetrying] = useState(false);
@@ -212,7 +214,10 @@ export const App: React.FC = () => {
     body = (
       <HistoryScreen
         onOpen={(it) => go(`#/analyse/${it.id}${it.status === 'done' ? '/synthese' : ''}`)}
-        onNew={() => go('#/')}
+        onNew={(folderId) => {
+          setNewFolder(folderId);
+          go('#/');
+        }}
         onDeleted={(id) => {
           if (id === lastId) {
             setLastId(null);
@@ -307,7 +312,13 @@ export const App: React.FC = () => {
 
       {/* La configuration reste montée pour conserver documents et choix entre deux analyses. */}
       <div hidden={route.screen !== 'config'}>
-        <ConfigScreen onLaunched={onLaunched} importe={importe} onImported={importFini} />
+        <ConfigScreen
+          onLaunched={onLaunched}
+          importe={importe}
+          onImported={importFini}
+          active={route.screen === 'config'}
+          folder={newFolder}
+        />
       </div>
       {body}
     </div>

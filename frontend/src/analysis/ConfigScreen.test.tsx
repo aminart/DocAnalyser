@@ -11,6 +11,7 @@ vi.mock('./api', () => ({
     uploadDocument: vi.fn(),
     deleteDocument: vi.fn(),
     createAnalysis: vi.fn(),
+    listFolders: vi.fn(() => Promise.resolve([])),
   },
 }));
 

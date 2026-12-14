@@ -9,6 +9,7 @@ def _restart() -> None:
     """Simule un redémarrage du serveur : mémoire vidée, puis rechargement depuis la base."""
     svc.DOCUMENTS.clear()
     svc.ANALYSES.clear()
+    svc.FOLDERS.clear()
     svc.load_history()
 
 
@@ -48,3 +49,34 @@ def test_document_recu_d_une_autre_app_se_relit(fixtures_dir):
     doc = client.get(f"/api/v2/documents/{envoi.json()['id']}")
     assert doc.status_code == 200 and doc.json()["name"] == "Réunion.txt"
     assert client.get("/api/v2/documents/inconnu").status_code == 404
+
+
+def test_dossiers_ranger_renommer_supprimer_sans_perdre_les_analyses(fixtures_dir):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app, base_url="http://127.0.0.1")
+    doc = svc.store_document((fixtures_dir / "compte_rendu_6_sujets.txt").read_bytes(), "cr.txt")
+    a = svc.Analysis(id="h-dossier", mode="global", level="detail", model_id="X:m", language="fr", cite=True,
+                     documents=[doc], created_at=datetime.now(timezone.utc), status="done", title="Ancienne")
+    svc.ANALYSES[a.id] = a
+    store.save_analysis(a)
+    assert client.get("/api/v2/analyses").json()[0]["folder_id"] is None  # analyse existante : sans dossier
+
+    projet = client.post("/api/v2/folders", json={"name": "  Projet   RH "}).json()
+    assert projet["name"] == "Projet RH" and projet["count"] == 0
+    assert client.post("/api/v2/folders", json={"name": "projet rh"}).status_code == 400  # doublon
+    assert client.put(f"/api/v2/analyses/{a.id}/folder", json={"folder_id": "inconnu"}).status_code == 400
+    moved = client.put(f"/api/v2/analyses/{a.id}/folder", json={"folder_id": projet["id"]})
+    assert moved.status_code == 200 and moved.json()["folder_id"] == projet["id"]
+    renamed = client.put(f"/api/v2/folders/{projet['id']}", json={"name": "Projet Paie"}).json()
+    assert renamed["name"] == "Projet Paie" and renamed["count"] == 1
+
+    _restart()
+    assert svc.ANALYSES[a.id].folder_id == projet["id"]
+    assert [f["name"] for f in client.get("/api/v2/folders").json()] == ["Projet Paie"]
+
+    assert client.delete(f"/api/v2/folders/{projet['id']}").status_code == 204
+    assert svc.ANALYSES[a.id].folder_id == ""  # l'analyse est gardée, sans dossier
+    _restart()
+    assert a.id in svc.ANALYSES and svc.ANALYSES[a.id].folder_id == "" and client.get("/api/v2/folders").json() == []

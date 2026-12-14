@@ -243,6 +243,17 @@ export interface AnalysisSummary {
   model_name: string;
   documents: string[];
   created_at: string;
+  /** Dossier de l'historique (thème, projet) ; null = sans dossier. */
+  folder_id: string | null;
+}
+
+/** Dossier de l'historique : une analyse est rangée dans un seul dossier, ou dans aucun. */
+export interface HistoryFolder {
+  id: string;
+  name: string;
+  created_at: string;
+  /** Nombre d'analyses rangées dans ce dossier. */
+  count: number;
 }
 
 export interface ModelActivity {

@@ -1,0 +1,87 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { analysisApi } from './api';
+import { HistoryScreen } from './HistoryScreen';
+import { AnalysisSummary, HistoryFolder } from './types';
+
+vi.mock('./api', () => ({
+  analysisApi: {
+    listAnalyses: vi.fn(),
+    listFolders: vi.fn(),
+    saveFolder: vi.fn(),
+    deleteFolder: vi.fn(),
+    moveAnalysis: vi.fn(),
+    deleteAnalysis: vi.fn(),
+  },
+}));
+
+const api = vi.mocked(analysisApi);
+
+const item = (id: string, title: string, folder_id: string | null, documents = ['cr.docx']): AnalysisSummary => ({
+  id, title, folder_id, documents, status: 'done', mode: 'global', mode_label: 'Synthèse globale', level_label: 'Détaillé',
+  model_name: 'qwen', created_at: '2026-12-01T10:00:00Z',
+});
+const rh: HistoryFolder = { id: 'f-rh', name: 'Projet RH', created_at: '2026-12-01T09:00:00Z', count: 1 };
+
+afterEach(cleanup);
+
+describe('HistoryScreen', () => {
+  it('filtre par dossier et par recherche, range une analyse et propose le dossier à la nouvelle analyse', async () => {
+    api.listAnalyses.mockResolvedValue([item('a1', 'Entretiens RH', 'f-rh'), item('a2', 'Atelier client', null, ['atelier-éte.pdf'])]);
+    api.listFolders.mockResolvedValue([rh]);
+    api.moveAnalysis.mockResolvedValue(item('a2', 'Atelier client', 'f-rh'));
+    const onNew = vi.fn();
+    render(<HistoryScreen onOpen={vi.fn()} onNew={onNew} onDeleted={vi.fn()} />);
+
+    const nav = screen.getByRole('navigation', { name: 'Dossiers' });
+    await screen.findByText('Atelier client');
+    fireEvent.click(within(nav).getByRole('button', { name: /Projet RH/ }));
+    expect(screen.queryByText('Atelier client')).toBeNull();
+    expect(screen.getByText('Entretiens RH')).toBeTruthy();
+
+    fireEvent.click(within(nav).getByRole('button', { name: /Toutes/ }));
+    fireEvent.change(screen.getByLabelText('Rechercher une analyse'), { target: { value: 'ETE' } });  // accents ignorés
+    expect(screen.queryByText('Entretiens RH')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Rechercher une analyse'), { target: { value: '' } });
+
+    fireEvent.change(screen.getByLabelText('Dossier de l\'analyse Atelier client'), { target: { value: 'f-rh' } });
+    await waitFor(() => expect(api.moveAnalysis).toHaveBeenCalledWith('a2', 'f-rh'));
+    await waitFor(() => expect(within(nav).getByRole('button', { name: /Projet RH/ }).textContent).toContain('2'));
+
+    fireEvent.click(within(nav).getByRole('button', { name: /Projet RH/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Nouvelle analyse' }));
+    expect(onNew).toHaveBeenCalledWith('f-rh');
+  });
+
+  it('supprimer un dossier garde ses analyses, sans dossier', async () => {
+    api.listAnalyses.mockResolvedValue([item('a1', 'Entretiens RH', 'f-rh')]);
+    api.listFolders.mockResolvedValue([rh]);
+    api.deleteFolder.mockResolvedValue();
+    render(<HistoryScreen onOpen={vi.fn()} onNew={vi.fn()} onDeleted={vi.fn()} />);
+
+    const nav = screen.getByRole('navigation', { name: 'Dossiers' });
+    fireEvent.click(await within(nav).findByRole('button', { name: /Projet RH/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Supprimer le dossier' }));
+    expect(screen.getByRole('alert').textContent).toContain('Ses 1 analyse restent');
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Supprimer' }));
+    await waitFor(() => expect(api.deleteFolder).toHaveBeenCalledWith('f-rh'));
+    expect(within(nav).queryByRole('button', { name: /Projet RH/ })).toBeNull();
+    expect(within(nav).getByRole('button', { name: /Sans dossier/ }).textContent).toContain('1');
+    expect(screen.getByText('Entretiens RH')).toBeTruthy();
+    expect(api.deleteAnalysis).not.toHaveBeenCalled();
+  });
+
+  it('crée un dossier depuis la colonne', async () => {
+    api.listAnalyses.mockResolvedValue([]);
+    api.listFolders.mockResolvedValue([]);
+    api.saveFolder.mockResolvedValue({ id: 'f-new', name: 'Clients', created_at: '', count: 0 });
+    render(<HistoryScreen onOpen={vi.fn()} onNew={vi.fn()} onDeleted={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '+ Nouveau dossier' }));
+    const field = screen.getByLabelText('Nom du nouveau dossier');
+    fireEvent.change(field, { target: { value: 'Clients' } });
+    fireEvent.submit(field);
+    await waitFor(() => expect(api.saveFolder).toHaveBeenCalledWith('Clients'));
+    expect(await screen.findByRole('heading', { name: 'Clients' })).toBeTruthy();
+  });
+});

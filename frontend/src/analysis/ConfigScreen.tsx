@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { analysisApi, MODELS_CHANGED } from './api';
-import { Analysis, AnalysisLevel, AnalysisMode, CustomSpec, ModelInfo, UploadedDocument } from './types';
+import { Analysis, AnalysisLevel, AnalysisMode, CustomSpec, HistoryFolder, ModelInfo, UploadedDocument } from './types';
 import { CustomPanel, EMPTY_CUSTOM } from './CustomPanel';
 import { formatRemaining } from './ProgressScreen';
 import { FileBadge, Icons, extOf, formatSize } from './ui';
@@ -197,7 +197,15 @@ const Dots: React.FC<{ label: string; value: number; on: boolean }> = ({ label, 
 /** Document reçu d'une autre app de la suite (Snappy Transcript) : adresse #/importer/<id>?mode=transcript&from=… */
 export interface Import { id: string; mode: AnalysisMode | null; from: string }
 
-export const ConfigScreen: React.FC<{ onLaunched: (analysis: Analysis) => void; importe?: Import | null; onImported?: () => void }> = ({ onLaunched, importe, onImported }) => {
+export const ConfigScreen: React.FC<{
+  onLaunched: (analysis: Analysis) => void;
+  importe?: Import | null;
+  onImported?: () => void;
+  /** Écran affiché : la liste des dossiers est relue (créés entre-temps dans l'historique). */
+  active?: boolean;
+  /** Dossier proposé d'office (« Nouvelle analyse » depuis un dossier de l'historique). */
+  folder?: string;
+}> = ({ onLaunched, importe, onImported, active = true, folder = '' }) => {
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [recu, setRecu] = useState<string | null>(null);
   const [mode, setMode] = useState<AnalysisMode>('global');
@@ -209,6 +217,8 @@ export const ConfigScreen: React.FC<{ onLaunched: (analysis: Analysis) => void; 
   const [showAllModels, setShowAllModels] = useState(false);
   const [language, setLanguage] = useState<'fr' | 'en'>('fr');
   const [cite, setCite] = useState(true);
+  const [folders, setFolders] = useState<HistoryFolder[]>([]);
+  const [folderId, setFolderId] = useState(folder);
   // Gros documents : synthèse courte par défaut (détail en annexe) ; true = tout rédiger, comme avant la 2.9.0
   const [fullLength, setFullLength] = useState(false);
   const [visionId, setVisionId] = useState<string | null>(readVision);
@@ -247,6 +257,19 @@ export const ConfigScreen: React.FC<{ onLaunched: (analysis: Analysis) => void; 
     window.addEventListener(MODELS_CHANGED, load);
     return () => window.removeEventListener(MODELS_CHANGED, load);
   }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    analysisApi
+      .listFolders()
+      .then((list) => {
+        setFolders(list);
+        setFolderId((cur) => (cur && !list.some((f) => f.id === cur) ? '' : cur));
+      })
+      .catch(() => setFolders([]));
+  }, [active]);
+
+  useEffect(() => setFolderId(folder), [folder]);
 
   const addFiles = useCallback((list: FileList | null) => {
     if (!list) return;
@@ -389,6 +412,7 @@ export const ConfigScreen: React.FC<{ onLaunched: (analysis: Analysis) => void; 
             ? { ...custom, plan: custom.plan.filter((p) => p.title.trim()), instruction: custom.instruction.trim() || custom.request.trim() }
             : undefined,
         vision_model_id: vision?.id,
+        folder_id: folderId || undefined,
         sections: Object.fromEntries(
           ready.filter((f) => f.doc?.sections && f.selection?.trim()).map((f) => [f.doc!.id, f.selection!.trim()]),
         ),
@@ -791,6 +815,23 @@ export const ConfigScreen: React.FC<{ onLaunched: (analysis: Analysis) => void; 
                   <option value="en">Anglais</option>
                 </select>
               </label>
+              {folders.length > 0 && (
+                <label className="flex items-center justify-between gap-3 text-sm">
+                  Ranger dans
+                  <select
+                    value={folderId}
+                    onChange={(e) => setFolderId(e.target.value)}
+                    className="max-w-[200px] rounded-lg border border-line-strong bg-surface px-2 py-1.5 text-ink"
+                  >
+                    <option value="">Sans dossier</option>
+                    {folders.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <button
                 type="button"
                 aria-pressed={cite}
