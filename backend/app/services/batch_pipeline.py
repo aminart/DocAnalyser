@@ -52,9 +52,16 @@ EXTRACT_HINT = (
 
 
 def window_tokens(spec: svc.ModelSpec, cap: int = 0) -> int:
-    """Taille de requête utilisable : fenêtre du modèle, bornée par MAX_REQUEST_TOKENS et par un plafond éventuel."""
-    local = settings.LOCAL_MAX_REQUEST_TOKENS if spec.provider.local else 0
-    limits = [spec.context_tokens] + [x for x in (settings.MAX_REQUEST_TOKENS, local, cap) if x]
+    """Taille de requête utilisable : fenêtre du modèle, bornée par MAX_REQUEST_TOKENS et par un plafond éventuel.
+
+    Modèle local : LOCAL_MAX_REQUEST_TOKENS. Modèle d'une passerelle compatible OpenAI (Mistral…) :
+    GATEWAY_MAX_REQUEST_TOKENS, car sa fidélité baisse sur un très long texte lu d'un bloc.
+    """
+    if spec.provider.local:
+        own = settings.LOCAL_MAX_REQUEST_TOKENS
+    else:
+        own = settings.GATEWAY_MAX_REQUEST_TOKENS if spec.provider.kind == "openai" else 0
+    limits = [spec.context_tokens] + [x for x in (settings.MAX_REQUEST_TOKENS, own, cap) if x]
     return min(limits)
 
 
@@ -236,7 +243,7 @@ async def extract(analysis: svc.Analysis, chain: list[svc.ModelSpec], checker: s
 
     # Message de repli (envoi d'un bloc refusé) conservé en tête de la progression.
     previous = analysis.step_notes.get(1, "")
-    prefix = f"{previous} · " if previous.startswith("Le modèle n'a pas pu") else ""
+    prefix = f"{previous} · " if previous.endswith("passage à l'analyse par lots") else ""
 
     async def extract_part(idx: list[int], timeouts: int = 0) -> dict[str, Any]:
         user = "Extrait du corpus :\n\n" + "\n".join(segments[i] for i in idx)
@@ -588,8 +595,12 @@ def _find_block(doc_blocks: list[AnchoredTextBlock], location: str) -> AnchoredT
     return None
 
 
-def _passages(analysis: svc.Analysis, items: list[Item], max_chars: int) -> str:
-    """Passages d'origine des éléments, dans l'ordre, jusqu'à max_chars."""
+def _passages_fit(analysis: svc.Analysis, items: list[Item], max_chars: int) -> tuple[str, bool]:
+    """(passages d'origine des éléments, dans l'ordre, jusqu'à max_chars, vrai si tous ceux qu'on a retrouvés y tiennent).
+
+    Faux : les derniers éléments seraient rédigés sans leur texte d'origine, seulement d'après leur reformulation
+    à l'extraction ; l'appelant redécoupe alors la partie plutôt que de laisser le modèle compléter de lui-même.
+    """
     blocks_by_doc = {d.name: d.blocks for d in analysis.documents}
     out, seen, size = [], set(), 0
     for it in items:
@@ -598,11 +609,11 @@ def _passages(analysis: svc.Analysis, items: list[Item], max_chars: int) -> str:
             continue
         seg = block.to_prompt_segment()
         if size + len(seg) > max_chars:
-            break
+            return "\n".join(out), False
         seen.add(id(block))
         out.append(seg)
         size += len(seg)
-    return "\n".join(out)
+    return "\n".join(out), True
 
 
 THEME_SCHEMA = """{
@@ -719,7 +730,12 @@ async def write_themes(analysis: svc.Analysis, chain: list[svc.ModelSpec], theme
 
     async def write_part(theme: dict[str, Any], part: list[Item], label: str, quota: int) -> list[dict[str, Any]]:
         lines = "\n".join(i.line() for i in part)
-        passages = _passages(analysis, part, budget - len(lines))
+        passages, complete = _passages_fit(analysis, part, budget - len(lines))
+        if not complete and len(part) > 1:
+            # Passages d'origine trop longs pour une seule requête : deux moitiés, chacune avec tout son texte.
+            half = len(part) // 2
+            q = (quota + 1) // 2 if quota else 0
+            return await write_part(theme, part[:half], label, q) + await write_part(theme, part[half:], label, q)
         user = (f"Thème : {theme['title']} — {theme['scope']}{label}\n\nÉléments extraits :\n{lines}"
                 + (f"\n\nPassages d'origine :\n{passages}" if passages else ""))
         try:
@@ -1178,7 +1194,10 @@ async def write_phases(analysis: svc.Analysis, chain: list[svc.ModelSpec],
 
     async def write_part(k: int, phase: dict[str, Any], part: list[Item], label: str) -> list[dict[str, Any]]:
         lines = "\n".join(i.line() for i in part)
-        passages = _passages(analysis, part, budget - len(lines) - len(outline))
+        passages, complete = _passages_fit(analysis, part, budget - len(lines) - len(outline))
+        if not complete and len(part) > 1:  # chaque moitié avec tout son texte d'origine
+            half = len(part) // 2
+            return await write_part(k, phase, part[:half], label) + await write_part(k, phase, part[half:], label)
         user = (f"Étapes du parcours :\n{outline}\n\nÉtape à rédiger : {k}. {phase['title']} — {phase['scope']}{label}"
                 f"\n\nÉléments extraits :\n{lines}" + (f"\n\nPassages d'origine :\n{passages}" if passages else ""))
         try:

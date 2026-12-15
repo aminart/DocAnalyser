@@ -17,7 +17,7 @@ from typing import Any
 
 from app.services import analysis_service as svc
 from app.services import batch_pipeline, qa_service, store
-from app.services.normalize import QuoteChecker, normalize_themes
+from app.services.normalize import FactChecker, QuoteChecker, normalize_themes
 
 logger = logging.getLogger("analyse")
 
@@ -120,6 +120,7 @@ def _refresh_totals(result: dict[str, Any], doc_names: list[str]) -> None:
         "points": sum(len(t["points"]) for t in themes),
         "quotes": sum(1 for t in themes if t["quote"]),
         "quotes_exact": sum(1 for t in themes if t["quote_check"] == "exact"),
+        "unverified": sum(1 for t in themes for x in [t, *t["points"]] if x.get("unverified")),
     })
 
 
@@ -156,7 +157,7 @@ async def _run(analysis: svc.Analysis, index: int, spec: svc.ModelSpec) -> None:
     state = analysis.deepening
     try:
         chain = svc.fallback_chain(spec)
-        if spec.provider.local and not analysis.context_cap:
+        if not analysis.context_cap:
             await svc._fit_local_context(analysis, spec)
         old = analysis.result["themes"][index]
         budget = int(batch_pipeline.budget_chars(spec, analysis.context_cap) * CORPUS_SHARE) - len(_current(old))
@@ -168,7 +169,8 @@ async def _run(analysis: svc.Analysis, index: int, spec: svc.ModelSpec) -> None:
         raw = {**raw, "title": old["title"]}  # l'intitulé reste celui de la synthèse
         doc_names = [d.name for d in analysis.documents]
         checker = QuoteChecker("\n".join(d.plain_text() for d in analysis.documents))
-        new = normalize_themes({"themes": [raw]}, doc_names, checker)["themes"][0]
+        facts = FactChecker("\n".join(d.plain_text() for d in analysis.documents), doc_names)
+        new = normalize_themes({"themes": [raw]}, doc_names, checker, facts)["themes"][0]
         if not new["points"]:
             raise DeepenError("Le modèle n'a rédigé aucun point pour ce thème. Réessayez.")
         _keep_old_facts(old, new)

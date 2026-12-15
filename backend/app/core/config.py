@@ -84,6 +84,11 @@ class Settings(BaseSettings):
     # Taille maximale d'une requête (tokens), en dessous de la fenêtre du modèle : utile quand l'offre limite
     # le volume par minute (ex. clé Gemini gratuite). 0 = pas de limite autre que la fenêtre du modèle.
     MAX_REQUEST_TOKENS: int = 0
+    # Taille maximale d'une requête (tokens) pour un modèle d'une passerelle compatible OpenAI (Mistral Small ou
+    # Medium, GPT…), hors modèles sur ce poste. Ces modèles annoncent 128 000 tokens, mais leur fidélité baisse
+    # nettement sur un très long texte lu d'un bloc : ils mélangent ou inventent des détails. Au-delà, le document
+    # est analysé par lots, chaque thème rédigé depuis ses passages d'origine. 0 = jusqu'à la fenêtre du modèle.
+    GATEWAY_MAX_REQUEST_TOKENS: int = 48_000
     # Taille maximale d'un fichier importé (Mo) : au-delà, l'import est refusé avec un message clair.
     MAX_UPLOAD_MB: int = 50
     # Questions sur les documents : taille maximale des extraits envoyés au modèle pour une question (tokens).

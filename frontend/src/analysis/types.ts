@@ -110,6 +110,8 @@ export interface ThemePoint {
   lead: string;
   body: string;
   sources: SourceRef[];
+  /** Chiffres et noms propres du point introuvables dans les documents : à vérifier. */
+  unverified?: string[];
 }
 
 export interface Theme {
@@ -121,6 +123,8 @@ export interface Theme {
   quote_check: QuoteCheck;
   quote_by: string;
   nuance: string;
+  /** Chiffres et noms propres du résumé ou de la nuance introuvables dans les documents. */
+  unverified?: string[];
   /** Thème réécrit par « Approfondir ce thème » ; previous : version d'avant, pour y revenir. */
   deepened?: boolean;
   previous?: Theme;
@@ -170,6 +174,8 @@ export interface ThemesResult {
   kind: 'themes';
   title: string;
   brief: string;
+  /** Chiffres et noms propres de « En bref » introuvables dans les documents. */
+  brief_unverified?: string[];
   themes: Theme[];
   actions: ActionItem[];
   sources: SourceCount[];

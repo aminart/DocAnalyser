@@ -5,6 +5,30 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ## [Non publié]
 
+### Ajouté
+
+- Contrôle des faits dans les synthèses : chaque chiffre, date ou nom propre d'un point clé, d'un résumé de thème
+  ou de « En bref » qui ne figure nulle part dans les documents est signalé « À vérifier » (à l'écran et dans les
+  exports), comme les citations introuvables. Contrôle sans le modèle, donc sans temps d'analyse en plus.
+
+### Modifié
+
+- Moins d'hallucinations avec les modèles d'une passerelle (Mistral Small, Mistral Medium…) : une requête ne
+  dépasse plus 48 000 tokens (`GATEWAY_MAX_REQUEST_TOKENS`). Ces modèles deviennent moins fidèles sur un très long
+  texte lu d'un bloc ; un document plus long est analysé par lots, chaque thème rédigé depuis ses passages d'origine.
+- Consignes de longueur : les longueurs des niveaux « Détaillé » et « Très détaillé » sont des maximums ; exemples,
+  verbatim et nuance seulement si les documents en contiennent. Le modèle ne « complète » plus pour atteindre la
+  longueur demandée.
+
+### Corrigé
+
+- Gros documents : un thème dont les passages d'origine ne tiennent pas dans une requête est rédigé en plusieurs
+  parties, au lieu d'écrire ses derniers points sans leur texte d'origine.
+- Ollama : la fenêtre réellement ouverte est aussi lue pour un Ollama installé sur un serveur, et pour
+  l'approfondissement ; les Questions respectent la taille de requête des modèles locaux. Une réponse trop longue
+  n'est plus poursuivie au-delà de la fenêtre (le début du document aurait été coupé sans prévenir) : la synthèse
+  passe à l'analyse par lots.
+
 ## [2.17.0] — 2026-12-14
 
 ### Ajouté

@@ -13,6 +13,10 @@ class InvalidModelOutput(AnalysisError):
     """La réponse du modèle n'est pas un JSON exploitable."""
 
 
+class ResponseTooLong(InvalidModelOutput):
+    """Réponse coupée dont la suite ne tiendrait pas dans la fenêtre du modèle : demande à redécouper, pas à refaire."""
+
+
 class ProviderUnavailable(AnalysisError):
     """Le fournisseur n'a pas traité la requête (quota, surcharge, délai dépassé) malgré les essais."""
 

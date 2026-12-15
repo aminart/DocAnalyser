@@ -169,8 +169,14 @@ def index_for(documents: list["StoredDocument"]) -> BM25:
 
 
 def budget_chars(spec: "ModelSpec") -> int:
-    """Taille des extraits envoyés pour une question : QA_CONTEXT_TOKENS, sans dépasser la fenêtre du modèle."""
-    window = max(4_000, spec.context_tokens - svc.RESERVED_TOKENS)
+    """Taille des extraits envoyés pour une question : QA_CONTEXT_TOKENS, sans dépasser la fenêtre du modèle.
+
+    La fenêtre est celle des analyses (plafonds des modèles locaux et des passerelles compris) : avec Ollama,
+    une question plus longue que sa fenêtre serait coupée sans prévenir.
+    """
+    from app.services.batch_pipeline import window_tokens
+
+    window = max(4_000, window_tokens(spec) - svc.RESERVED_TOKENS)
     return int(min(settings.QA_CONTEXT_TOKENS, window) * svc.CHARS_PER_TOKEN)
 
 

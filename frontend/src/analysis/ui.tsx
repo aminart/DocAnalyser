@@ -651,6 +651,17 @@ export const QuoteNotice: React.FC<{ check: QuoteCheck }> = ({ check }) =>
     </span>
   ) : null;
 
+/** Chiffres ou noms propres d'un texte rédigé que DocAnalyser ne retrouve pas dans les documents. */
+export const FactNotice: React.FC<{ facts?: string[] }> = ({ facts }) =>
+  facts && facts.length > 0 ? (
+    <span
+      className="inline-flex w-fit flex-wrap items-center gap-1.5 rounded-md bg-warning-soft px-2 py-0.5 text-xs font-semibold text-warning-text"
+      title="Ces chiffres ou noms ne figurent pas dans les documents : le modèle les a peut-être ajoutés, ou calculés."
+    >
+      À vérifier, introuvable{facts.length > 1 ? 's' : ''} dans les documents : {facts.join(', ')}
+    </span>
+  ) : null;
+
 /** Indique qu'un corpus volumineux a été analysé par lots, et ce qu'il en reste hors thèmes. */
 export const CoverageNote: React.FC<{ coverage?: Coverage | null }> = ({ coverage }) =>
   coverage ? (

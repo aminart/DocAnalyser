@@ -33,13 +33,13 @@ from typing import Any, Callable, Literal
 
 from app.core.config import settings
 from app.services import image_reader, llm_client, store
-from app.services.errors import AnalysisError, InvalidModelOutput, ProviderUnavailable, SettingsProblem
+from app.services.errors import AnalysisError, InvalidModelOutput, ProviderUnavailable, ResponseTooLong, SettingsProblem
 from app.services.models import (  # noqa: F401 : réexportés, utilisés via analysis_service ailleurs
     APP_ID, ENV_PROVIDERS, STUDIODOCK, ModelSpec, ProviderConf, all_models, connexions_studiodock, fallback_chain, get_model,
     is_configured, model_options, model_options_with_vision, providers,
 )
 from app.services.normalize import (  # noqa: F401
-    QuoteChecker, _match_doc, _s, _str_list, normalize_contradictions, normalize_flow, normalize_journey, normalize_themes,
+    FactChecker, QuoteChecker, _match_doc, _s, _str_list, normalize_contradictions, normalize_flow, normalize_journey, normalize_themes,
 )
 from app.services.parser_service import AnchoredTextBlock, MultiFormatDocumentParser, UnsupportedFormat, check_format
 from app.services.prompts import (  # noqa: F401
@@ -166,6 +166,12 @@ async def _complete(
         if finish != "length" or not chunk:
             break
         # Réponse coupée faute de place : on demande la suite pour ne rien perdre de la fin.
+        if prov.local and not _room_to_continue(spec, messages, chunk):
+            # La demande de suite renvoie le document et la réponse déjà écrite : au-delà de la fenêtre, Ollama en
+            # couperait le début sans prévenir, et le modèle écrirait la suite sans le texte source.
+            raise ResponseTooLong(
+                f"La réponse de {spec.name} est trop longue pour être poursuivie dans sa fenêtre de contexte."
+            )
         messages += [
             {"role": "assistant", "content": chunk},
             {"role": "user", "content": CONTINUE_PROMPT},
@@ -190,6 +196,14 @@ async def _complete(
             )
         raise InvalidModelOutput(f"Réponse vide du modèle {spec.name}.")
     return content
+
+
+def _room_to_continue(spec: ModelSpec, messages: list[dict[str, str]], chunk: str) -> bool:
+    """Vrai si la demande de suite (messages, réponse déjà écrite, nouvelle réponse) tient dans la fenêtre."""
+    from app.services.batch_pipeline import window_tokens
+
+    sent = sum(len(m["content"]) for m in messages) + len(chunk) + len(CONTINUE_PROMPT)
+    return sent / CHARS_PER_TOKEN + _max_output(spec.provider) <= window_tokens(spec)
 
 
 _THINK = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.S | re.I)  # réflexion écrite dans la réponse
@@ -293,8 +307,8 @@ async def _call_json(analysis: "Analysis", chain: list[ModelSpec], system_prompt
     for attempt in range(2):
         try:
             return _parse_json(await _call(analysis, chain, system_prompt, user, **kwargs))
-        except InvalidModelOutput:  # JSON illisible, réponse vide ou réflexion sans fin
-            if attempt:
+        except InvalidModelOutput as exc:  # JSON illisible, réponse vide ou réflexion sans fin
+            if attempt or isinstance(exc, ResponseTooLong):  # trop longue : la même demande le serait encore
                 raise
             user += ("\n\n(Ta réponse précédente n'était pas un JSON valide. Réponds uniquement avec un objet JSON "
                      "valide et complet, en échappant les guillemets dans les textes.)")
@@ -910,8 +924,7 @@ async def _run(analysis: Analysis, spec: ModelSpec) -> None:
         corpus = "\n".join(segments)
         checker = QuoteChecker("\n".join(d.plain_text() for d in analysis.documents))
         await asyncio.sleep(0.6)  # laisse l'interface afficher l'étape
-        if spec.provider.local:
-            await _fit_local_context(analysis, chain[0])
+        await _fit_local_context(analysis, chain[0])
 
         run_batches = batch_pipeline.run_flow if analysis.mode == "flow" else batch_pipeline.run_themes
         if batch_pipeline.needs_batches(chain[0], corpus, analysis.context_cap):
@@ -922,6 +935,14 @@ async def _run(analysis: Analysis, spec: ModelSpec) -> None:
             large = len(corpus) / CHARS_PER_TOKEN > LARGE_REQUEST_TOKENS
             try:
                 data = await _run_single_pass(analysis, chain, corpus, patient=not large)
+            except ResponseTooLong:
+                # Synthèse trop longue pour être écrite d'un bloc dans la fenêtre du modèle local : rédaction
+                # thème par thème, plutôt qu'une suite écrite sans le texte source.
+                analysis.batched = True
+                analysis.active_model_id, analysis.preview, analysis.title = "", [], ""
+                analysis.progress, analysis.step = 15, 1
+                analysis.step_notes[1] = "Synthèse trop longue pour être écrite d'un bloc : passage à l'analyse par lots"
+                data = await run_batches(analysis, chain, checker)
             except ProviderUnavailable:
                 if not large:
                     raise
@@ -939,8 +960,11 @@ async def _run(analysis: Analysis, spec: ModelSpec) -> None:
         # 5. Mise en forme
         _enter(analysis, 4)
         doc_names = [d.name for d in analysis.documents]
-        normalize = normalize_journey if analysis.mode == "flow" else normalize_themes
-        result = normalize(data, doc_names, checker)
+        if analysis.mode == "flow":
+            result = normalize_journey(data, doc_names, checker)
+        else:
+            facts = FactChecker("\n".join(d.plain_text() for d in analysis.documents), doc_names)
+            result = normalize_themes(data, doc_names, checker, facts)
         result["coverage"] = data.get("coverage")
         if analysis.mode == "compare":
             result["contradictions"] = normalize_contradictions(data.get("contradictions"), doc_names)
@@ -973,14 +997,20 @@ async def _fit_local_context(analysis: Analysis, spec: ModelSpec) -> None:
 
     Une fenêtre plus petite que les requêtes prévues ferait couper chaque lot sans prévenir : les requêtes sont
     alors réduites à cette fenêtre, ou l'analyse s'arrête tout de suite avec la marche à suivre.
+    Un serveur distant (Ollama installé sur un serveur, derrière une adresse sans le port 11434) n'est pas
+    reconnu comme local : on lit quand même sa fenêtre si c'est un Ollama qui a déjà chargé le modèle, sans
+    requête préalable (une passerelle d'entreprise ne répond simplement pas à /api/ps).
     """
     from app.services import batch_pipeline
 
+    if spec.provider.kind != "openai":
+        return
     try:
-        # Petite requête : charge le modèle (ce qui serait fait de toute façon) pour lire sa fenêtre.
-        await llm_client.chat(base_url=spec.provider.api_base, api_key=spec.provider.api_key, model=spec.name,
-                              messages=[{"role": "user", "content": "OK"}], max_tokens=1,
-                              ca_bundle=spec.provider.ca_bundle, timeout=request_timeout(spec))
+        if spec.provider.local:
+            # Petite requête : charge le modèle (ce qui serait fait de toute façon) pour lire sa fenêtre.
+            await llm_client.chat(base_url=spec.provider.api_base, api_key=spec.provider.api_key, model=spec.name,
+                                  messages=[{"role": "user", "content": "OK"}], max_tokens=1,
+                                  ca_bundle=spec.provider.ca_bundle, timeout=request_timeout(spec))
         ctx = await llm_client.ollama_context_length(spec.provider.api_base, spec.name, spec.provider.ca_bundle)
     except llm_client.LLMError:
         return  # le vrai appel donnera l'erreur, avec son message
