@@ -231,37 +231,58 @@ def test_synthese_de_dossier_appuyee_sur_les_documents():
     archived = svc.Analysis(id="fa", mode="global", level="detail", model_id="T:m", language="fr", cite=True,
                             documents=[], created_at=datetime.now(), status="done", archived=True,
                             result={"kind": "themes", "themes": [{"title": "Badge", "points": []}]})
-    excerpts = folder_service._excerpts([a, archived], 20_000)
+    theme = {"title": "Badge du premier jour", "description": "", "analyses": [0, 1]}
+    excerpts = folder_service._theme_excerpts([a, archived], theme, 20_000)
     assert list(excerpts) == [0] and "badge arrive en retard" in excerpts[0]
-    out = folder_service._normalize({
-        "themes": [{"title": "Badge", "analyses": [1, 2]}],
-        "agreements": ["Ancien format", {"text": "Badge en retard", "sources": [
-            {"document": "cr.txt", "location": "L1"}, {"document": "cr.txt", "location": "L99"}]}],
+    docs = folder_service._docs_of([a, archived])
+    folder_service._normalize_theme(theme, {
+        "description": "Le badge.",
+        "positions": [{"analysis": 1, "text": "Badge en retard", "sources": [
+            {"document": "cr.txt", "location": "L1"}, {"document": "cr.txt", "location": "L99"}]},
+            {"analysis": 1, "text": "doublon"}, {"analysis": 7, "text": "hors limites"}],
+        "agreements": [{"text": "Badge en retard", "sources": [{"document": "cr.txt", "location": "L1"}]}],
         "divergences": [{"text": "Tuteurs", "analyses": [1], "sources": [{"document": "autre.txt", "location": "L1"}]}],
-    }, [a, archived])
-    assert out["agreements"] == ["Ancien format", "Badge en retard"]
-    assert out["agreement_sources"] == [[], [{"document": "cr.txt", "location": "L1"}]]
-    assert out["divergences"][0]["sources"] == []
-    md = folder_service.to_markdown("Projet", {**out, "analysis_titles": ["Parcours", "Archivée"]})
-    assert "- Badge en retard _[cr.txt L1]_" in md
+    }, 2, docs)
+    assert theme["positions"] == [{"analysis": 0, "text": "Badge en retard",
+                                   "sources": [{"document": "cr.txt", "location": "L1"}]}]
+    assert theme["divergences"][0]["sources"] == []
+    md = folder_service.to_markdown("Projet", {"analysis_titles": ["Parcours", "Archivée"], "themes": [theme],
+                                               "agreements": ["Badge en retard"],
+                                               "agreement_sources": [[{"document": "cr.txt", "location": "L1"}]]})
+    assert "- **Parcours** : Badge en retard _[cr.txt L1]_" in md and "- Badge en retard _[cr.txt L1]_" in md
 
 
 def test_synthese_de_dossier_courte():
     analyses = [svc.Analysis(id=f"c{i}", mode="global", level="detail", model_id="T:m", language="fr", cite=True,
                              documents=[], created_at=datetime.now(), status="done", result={"themes": []})
                 for i in range(3)]
-    out = folder_service._normalize({
+    out = folder_service._normalize_plan({
         "themes": [{"title": f"Seul {k}", "analyses": [1]} for k in range(3)]
         + [{"title": f"Partagé {k}", "analyses": [1, 2]} for k in range(6)],
-        "agreements": [f"Accord {k}" for k in range(7)],
-        "divergences": [{"text": f"Écart {k}", "analyses": [1, 2]} for k in range(6)],
         "recommendations": [{"title": f"Reco {k}", "analyses": [1]} for k in range(8)],
     }, analyses)
     assert [t["title"] for t in out["themes"]] == [f"Partagé {k}" for k in range(5)]
-    assert len(out["agreements"]) == len(out["agreement_sources"]) == 4
-    assert len(out["divergences"]) == 4 and len(out["recommendations"]) == 5
-    few = folder_service._normalize({"themes": [{"title": "Partagé", "analyses": [1, 2]}, {"title": "Seul A", "analyses": [1]},
-                                                {"title": "Seul B", "analyses": [2]}, {"title": "Seul C", "analyses": [3]}]},
-                                    analyses)
+    assert len(out["recommendations"]) == 5
+    few = folder_service._normalize_plan({"themes": [{"title": "Partagé", "analyses": [1, 2]}, {"title": "Seul A", "analyses": [1]},
+                                                     {"title": "Seul B", "analyses": [2]}, {"title": "Seul C", "analyses": [3]}]},
+                                         analyses)
     assert [t["title"] for t in few["themes"]] == ["Partagé", "Seul A", "Seul B"]
-    assert "3 à 5 au plus" in folder_service.PROMPT
+    # Accords et divergences : un de chaque thème tour à tour, sans doublon, 4 au plus
+    per_theme = [[{"text": f"T{t} accord {k}"} for k in range(3)] for t in range(3)] + [[{"text": "T0 ACCORD 0"}]]
+    picked = folder_service._round_robin(per_theme, folder_service.MAX_AGREEMENTS)
+    assert [x["text"] for x in picked] == ["T0 accord 0", "T1 accord 0", "T2 accord 0", "T0 accord 1"]
+    assert "3 à 5 au plus" in folder_service.PLAN_PROMPT
+
+
+def test_synthese_de_dossier_modele_choisi(monkeypatch):
+    analyses = [svc.Analysis(id=f"m{i}", mode="global", level="detail", model_id="T:m", language="fr", cite=True,
+                             documents=[], created_at=datetime.now(), status="done", result={"themes": []}, folder_id="fm")
+                for i in range(2)]
+    for a in analyses:
+        svc.ANALYSES[a.id] = a
+    try:
+        with pytest.raises(svc.AnalysisError):
+            folder_service.start_synthesis("fm", "INCONNU:modele")
+    finally:
+        for a in analyses:
+            svc.ANALYSES.pop(a.id, None)

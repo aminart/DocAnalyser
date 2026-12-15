@@ -261,11 +261,16 @@ async def folder_overview(folder_id: str) -> dict:
     return folder_service.overview(_folder(folder_id))
 
 
+class FolderSynthesisStart(BaseModel):
+    # Modèle choisi pour la synthèse croisée ; vide = celui de l'analyse la plus récente du dossier
+    model_id: str = Field(default="", max_length=200)
+
+
 @router.post("/folders/{folder_id}/synthesis", status_code=202)
-async def start_folder_synthesis(folder_id: str) -> dict:
+async def start_folder_synthesis(folder_id: str, payload: FolderSynthesisStart | None = None) -> dict:
     """Lance (ou refait) la synthèse croisée des analyses terminées du dossier."""
     try:
-        return folder_service.start_synthesis(_folder(folder_id))
+        return folder_service.start_synthesis(_folder(folder_id), payload.model_id if payload else "")
     except svc.AnalysisError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

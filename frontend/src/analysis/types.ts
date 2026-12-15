@@ -281,17 +281,33 @@ export interface FolderSynthesis {
   status: 'running' | 'done' | 'failed';
   error: string | null;
   model_name: string;
+  /** Modèle choisi au lancement ; vide = celui de l'analyse la plus récente. */
+  model_id?: string;
+  /** Étape en cours (choix des thèmes, rédaction n/N). */
+  step?: string;
   created_at?: string;
   analysis_titles?: string[];
   /** Le dossier a changé depuis (analyse ajoutée, retirée, terminée) : à refaire. */
   stale?: boolean;
   summary?: string;
-  themes?: { title: string; description: string; analyses: number[] }[];
+  /** Chiffres et noms introuvables dans les synthèses et documents du dossier : à vérifier. */
+  summary_unverified?: string[];
+  themes?: FolderTheme[];
   agreements?: string[];
   /** Extraits des documents d'origine qui appuient chaque point d'accord, dans le même ordre. */
   agreement_sources?: SourceRef[][];
-  divergences?: { text: string; analyses: number[]; sources?: SourceRef[] }[];
-  recommendations?: { title: string; analyses: number[] }[];
+  agreement_unverified?: string[][];
+  divergences?: { text: string; analyses: number[]; sources?: SourceRef[]; unverified?: string[] }[];
+  recommendations?: { title: string; analyses: number[]; unverified?: string[] }[];
+}
+
+/** Thème commun d'un dossier ; positions : ce qu'en dit chaque analyse (index dans analysis_titles). */
+export interface FolderTheme {
+  title: string;
+  description: string;
+  analyses: number[];
+  unverified?: string[];
+  positions?: { analysis: number; text: string; sources?: SourceRef[]; unverified?: string[] }[];
 }
 
 /** Vue d'ensemble d'un dossier : chiffres, thèmes de chaque analyse, synthèse croisée enregistrée. */

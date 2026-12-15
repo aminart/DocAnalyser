@@ -29,6 +29,12 @@ def test_vue_d_ensemble_et_synthese_croisee(monkeypatch):
 
     async def fake_complete(spec, system, user, want_json=True, on_text=None):
         seen.append(user)
+        if user.startswith("Thème commun : Accès"):  # 2e étape : rédaction d'un thème
+            return ('{"description": "Poste et badge en retard.", "positions": ['
+                    '{"analysis": 1, "text": "Badge remis après 3 jours."}, {"analysis": "A2", "text": "Poste absent."}],'
+                    '"agreements": [{"text": "Le premier jour compte."}], "divergences": []}')
+        if user.startswith("Thème commun"):
+            return "pas du JSON"  # thème non rédigé : il garde ce que la première étape en dit
         return ('{"summary": "Le premier jour pose problème.", "themes": ['
                 '{"title": "Accès le premier jour", "description": "Poste et badge en retard.", "analyses": [1, 2]},'
                 '{"title": "Charge des managers", "description": "", "analyses": ["A2", 9]}],'
@@ -55,12 +61,18 @@ def test_vue_d_ensemble_et_synthese_croisee(monkeypatch):
 
     asyncio.run(go())
     assert "[A1] Parcours" in seen[0] and "[A2] Freins" in seen[0] and "Badge la veille" in seen[0]
+    assert len(seen) == 3  # choix des thèmes, puis un appel par thème commun
     syn = client.get(f"/api/v2/folders/{folder['id']}/overview").json()["synthesis"]
     assert syn["status"] == "done" and syn["stale"] is False
-    assert syn["themes"][0] == {"title": "Accès le premier jour", "description": "Poste et badge en retard.", "analyses": [0, 1]}
-    assert syn["themes"][1]["analyses"] == [1]  # « A2 » compris, 9 hors limites écarté
+    first = syn["themes"][0]
+    assert first["title"] == "Accès le premier jour" and first["analyses"] == [0, 1]
+    assert [(p["analysis"], p["text"]) for p in first["positions"]] == [(0, "Badge remis après 3 jours."), (1, "Poste absent.")]
+    assert first["positions"][0]["unverified"] == ["3"]  # « 3 jours » ne figure dans aucune synthèse
+    assert syn["themes"][1]["analyses"] == [1] and "positions" not in syn["themes"][1]  # « A2 » compris, 9 écarté
+    assert syn["agreements"] == ["Le premier jour compte."]
     md = client.get(f"/api/v2/folders/{folder['id']}/synthesis/export", params={"format": "md"}).text
-    assert "## Thèmes communs" in md and "_(Parcours, Freins)_" in md
+    assert "### Accès le premier jour" in md and "- **Parcours** : Badge remis après 3 jours." in md
+    assert "- **Charge des managers**" in md and "_(Freins)_" in md
     assert client.get(f"/api/v2/folders/{folder['id']}/synthesis/export", params={"format": "docx"}).status_code == 200
 
     a3 = _themes_analysis("fo-3", "Ateliers", ["Rituels"], [], 0)  # une analyse de plus : synthèse à refaire

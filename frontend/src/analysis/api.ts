@@ -109,7 +109,12 @@ export const analysisApi = {
   folderOverview: (id: string) => request<FolderOverview>(`/folders/${id}/overview`),
 
   /** Lance (ou refait) la synthèse croisée des analyses terminées du dossier. */
-  startFolderSynthesis: (id: string) => request<FolderSynthesis>(`/folders/${id}/synthesis`, { method: 'POST' }),
+  startFolderSynthesis: (id: string, modelId = '') =>
+    request<FolderSynthesis>(`/folders/${id}/synthesis`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model_id: modelId }),
+    }),
 
   folderSynthesisExportUrl: (id: string, format: 'md' | 'docx' | 'pdf' | 'html') =>
     `${API_BASE}/folders/${id}/synthesis/export?format=${format}`,

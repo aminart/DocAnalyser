@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { analysisApi } from './api';
-import { FolderOverview, FolderSynthesis, HistoryFolder, SourceRef } from './types';
-import { shortDocName } from './ui';
+import { FolderOverview, FolderSynthesis, HistoryFolder, ModelInfo, SourceRef } from './types';
+import { FactNotice, shortDocName } from './ui';
 
 const POLL_MS = 1500;
 const EXPORTS = [
@@ -31,23 +31,28 @@ const Cites: React.FC<{ sources?: SourceRef[] }> = ({ sources }) =>
   ) : null;
 
 /** Synthèse croisée : thèmes communs (une colonne par analyse), accords, divergences, recommandations réunies. */
-const Synthesis: React.FC<{ folderId: string; synthesis: FolderSynthesis; onRedo: () => void; busy: boolean }> = ({
-  folderId,
-  synthesis: s,
-  onRedo,
-  busy,
-}) => {
+const Synthesis: React.FC<{
+  folderId: string;
+  synthesis: FolderSynthesis;
+  onRedo: () => void;
+  busy: boolean;
+  modelPicker: React.ReactNode;
+}> = ({ folderId, synthesis: s, onRedo, busy, modelPicker }) => {
   const [exporting, setExporting] = useState(false);
   const titles = s.analysis_titles ?? [];
   const names = (idx: number[]) => idx.map((i) => titles[i]).filter(Boolean).join(', ');
+  // Rédaction thème par thème : chaque case dit ce que l'analyse dit du thème
+  const written = (s.themes ?? []).some((t) => (t.positions?.length ?? 0) > 0);
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center gap-2.5">
         <span className="rounded-full bg-ia-soft px-2.5 py-0.5 text-xs font-bold text-ia">Synthèse croisée</span>
         <span className="flex-1 text-[13px] text-ink-muted">
           Faite le {when(s.created_at)} avec {s.model_name}, à partir des {plural(titles.length, 'synthèse')} du dossier,
-          vérifiées sur des extraits des documents d’origine (sauf analyses archivées, dont il ne reste que la synthèse)
+          chaque thème vérifié sur des extraits des documents d’origine (sauf analyses archivées, dont il ne reste que la
+          synthèse)
         </span>
+        {modelPicker}
         <button type="button" onClick={onRedo} disabled={busy} className={smallButton}>
           Refaire
         </button>
@@ -77,7 +82,11 @@ const Synthesis: React.FC<{ folderId: string; synthesis: FolderSynthesis; onRedo
           Le dossier a changé depuis cette synthèse (analyse ajoutée, retirée ou terminée) : « Refaire » la met à jour.
         </p>
       )}
-      {s.summary && <p className="m-0 mb-4 text-[14.5px] text-ink-body">{s.summary}</p>}
+      {s.summary && (
+        <p className="m-0 mb-4 text-[14.5px] text-ink-body">
+          {s.summary} <FactNotice facts={s.summary_unverified} />
+        </p>
+      )}
 
       <p className={section}>Thèmes communs</p>
       <div className="overflow-x-auto">
@@ -86,7 +95,7 @@ const Synthesis: React.FC<{ folderId: string; synthesis: FolderSynthesis; onRedo
             <tr>
               <th className="border-b border-line px-2 py-1.5 text-left text-xs font-semibold text-ink-muted">Thème</th>
               {titles.map((t, i) => (
-                <th key={i} title={t} className="w-[96px] border-b border-line px-1 py-1.5 text-center text-[11.5px] font-semibold leading-tight text-ink-muted">
+                <th key={i} title={t} className={`${written ? 'min-w-[180px]' : 'w-[96px]'} border-b border-line px-1 py-1.5 text-center text-[11.5px] font-semibold leading-tight text-ink-muted`}>
                   <span className="line-clamp-2">{t}</span>
                 </th>
               ))}
@@ -98,8 +107,17 @@ const Synthesis: React.FC<{ folderId: string; synthesis: FolderSynthesis; onRedo
                 <td className="px-2 py-2 align-top">
                   <div className="font-semibold">{t.title}</div>
                   {t.description && <div className="text-[13px] text-ink-muted">{t.description}</div>}
+                  <FactNotice facts={t.unverified} />
                 </td>
-                {titles.map((title, i) => (
+                {titles.map((title, i) => {
+                  const pos = t.positions?.find((p) => p.analysis === i);
+                  return pos ? (
+                    <td key={i} className="px-2 py-2 align-top text-[13px] leading-snug text-ink-body">
+                      {pos.text}
+                      <Cites sources={pos.sources} />
+                      <FactNotice facts={pos.unverified} />
+                    </td>
+                  ) : (
                   <td key={i} className="px-1 py-2 text-center align-top">
                     <span
                       role="img"
@@ -109,7 +127,8 @@ const Synthesis: React.FC<{ folderId: string; synthesis: FolderSynthesis; onRedo
                       }`}
                     />
                   </td>
-                ))}
+                  );
+                })}
               </tr>
             ))}
           </tbody>
@@ -125,6 +144,7 @@ const Synthesis: React.FC<{ folderId: string; synthesis: FolderSynthesis; onRedo
                 <li key={a} className="mb-1.5">
                   {a}
                   <Cites sources={s.agreement_sources?.[k]} />
+                  <FactNotice facts={s.agreement_unverified?.[k]} />
                 </li>
               ))}
             </ul>
@@ -137,6 +157,7 @@ const Synthesis: React.FC<{ folderId: string; synthesis: FolderSynthesis; onRedo
                   {d.text}
                   {d.analyses.length > 0 && <span className={countTag}>{plural(d.analyses.length, 'analyse')}</span>}
                   <Cites sources={d.sources} />
+                  <FactNotice facts={d.unverified} />
                 </li>
               ))}
             </ul>
@@ -152,6 +173,7 @@ const Synthesis: React.FC<{ folderId: string; synthesis: FolderSynthesis; onRedo
               <li key={r.title} className="mb-1.5" title={names(r.analyses)}>
                 {r.title}
                 {r.analyses.length > 0 && <span className={countTag}>{plural(r.analyses.length, 'analyse')}</span>}
+                <FactNotice facts={r.unverified} />
               </li>
             ))}
           </ol>
@@ -166,7 +188,16 @@ export const FolderOverviewView: React.FC<{ folder: HistoryFolder; onOpen: (anal
   const [data, setData] = useState<FolderOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [modelId, setModelId] = useState('');
   const running = data?.synthesis?.status === 'running';
+
+  useEffect(() => {
+    analysisApi.listModels().then((list) => setModels(list.filter((m) => m.configured))).catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    setModelId(data?.synthesis?.model_id ?? '');
+  }, [folder.id, data?.synthesis?.model_id]);
 
   useEffect(() => {
     setData(null);
@@ -187,7 +218,7 @@ export const FolderOverviewView: React.FC<{ folder: HistoryFolder; onOpen: (anal
     setStarting(true);
     setError(null);
     try {
-      const synthesis = await analysisApi.startFolderSynthesis(folder.id);
+      const synthesis = await analysisApi.startFolderSynthesis(folder.id, modelId);
       setData((d) => (d ? { ...d, synthesis } : d));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'La synthèse n’a pas pu être lancée.');
@@ -212,6 +243,24 @@ export const FolderOverviewView: React.FC<{ folder: HistoryFolder; onOpen: (anal
     );
   }
   const done = synthesis?.status === 'done' || (synthesis?.themes?.length ?? 0) > 0;
+  const modelPicker = models.length > 1 && (
+    <label className="flex items-center gap-1.5 text-[13px] text-ink-muted">
+      Modèle
+      <select
+        value={modelId}
+        onChange={(e) => setModelId(e.target.value)}
+        className="min-h-8 max-w-[220px] rounded-lg border border-line-strong bg-surface px-2 text-[13px] text-ink"
+      >
+        <option value="">Celui de la dernière analyse</option>
+        {models.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.name}
+            {m.provider_label ? ` (${m.provider_label})` : ''}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -240,7 +289,8 @@ export const FolderOverviewView: React.FC<{ folder: HistoryFolder; onOpen: (anal
         {running ? (
           <div className="flex flex-col gap-2" aria-live="polite">
             <span className="text-sm text-ink-muted">
-              Synthèse croisée en cours avec {synthesis?.model_name} : le modèle compare les {plural(stats.analyses, 'analyse')}…
+              Synthèse croisée en cours avec {synthesis?.model_name} : le modèle compare les {plural(stats.analyses, 'analyse')}
+              {synthesis?.step ? ` · ${synthesis.step}` : ''}…
             </span>
             <div className="ad-shimmer h-24 rounded-lg" />
           </div>
@@ -251,7 +301,7 @@ export const FolderOverviewView: React.FC<{ folder: HistoryFolder; onOpen: (anal
                 La dernière mise à jour a échoué : {synthesis.error}
               </p>
             )}
-            <Synthesis folderId={folder.id} synthesis={synthesis} onRedo={start} busy={starting} />
+            <Synthesis folderId={folder.id} synthesis={synthesis} onRedo={start} busy={starting} modelPicker={modelPicker} />
           </>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
@@ -259,9 +309,10 @@ export const FolderOverviewView: React.FC<{ folder: HistoryFolder; onOpen: (anal
             <span className="flex-1 text-sm text-ink-body">
               {stats.analyses < 2
                 ? 'Il faut au moins deux analyses terminées dans le dossier pour les croiser.'
-                : `Le modèle compare les ${stats.analyses} synthèses du dossier : thèmes communs, points d’accord, divergences et recommandations réunies.`}
+                : `Le modèle compare les ${stats.analyses} synthèses du dossier, puis rédige chaque thème commun à partir des documents d’origine : ce que dit chaque analyse, accords, divergences et recommandations réunies.`}
               {synthesis?.status === 'failed' && <span className="block text-danger-text">{synthesis.error}</span>}
             </span>
+            {modelPicker}
             <button
               type="button"
               onClick={start}

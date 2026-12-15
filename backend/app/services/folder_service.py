@@ -1,11 +1,12 @@
 """Vue d'ensemble d'un dossier de l'historique.
 
 1. Les chiffres du dossier et les thèmes de chaque analyse, calculés sans le modèle (instantané).
-2. La synthèse croisée, à la demande : le modèle lit les synthèses des analyses terminées du dossier et en tire
-   les thèmes communs, avec les analyses qui les portent, les points d'accord, les divergences et les
-   recommandations réunies. Pour les analyses non archivées, des extraits des documents d'origine (trouvés par
-   recherche de mots-clés, thème par thème) accompagnent les synthèses : accords et divergences citent alors leurs
-   sources, vérifiées comme celles d'une analyse. Une analyse archivée n'a plus que sa synthèse.
+2. La synthèse croisée, à la demande, en deux temps : le modèle lit les synthèses des analyses terminées et choisit
+   3 à 5 thèmes communs, le résumé et les recommandations réunies ; puis chaque thème est rédigé à part, avec les
+   synthèses des analyses concernées et des extraits de leurs documents d'origine (recherche par mots-clés ; une
+   analyse archivée n'a plus que sa synthèse) : ce que dit chaque analyse, accords et divergences, avec leurs
+   sources vérifiées. Les chiffres et noms introuvables dans le dossier sont signalés « à vérifier ».
+   Le modèle se choisit au lancement (par défaut celui de l'analyse la plus récente).
    Elle est enregistrée avec le dossier, se refait à la demande et s'exporte comme une synthèse.
 """
 from __future__ import annotations
@@ -17,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 
 from app.services import analysis_service as svc
 from app.services import qa_service, store
+from app.services.normalize import FactChecker
+from app.services.report_markdown import fact_note
 
 if TYPE_CHECKING:
     from app.services.analysis_service import Analysis, ModelSpec
@@ -88,36 +91,48 @@ def overview(folder_id: str) -> dict[str, Any]:
 # Synthèse croisée
 # ---------------------------------------------------------------------------
 
-PROMPT = """Tu croises plusieurs analyses documentaires d'un même projet pour en faire une vue d'ensemble.
+PLAN_PROMPT = """Tu croises plusieurs analyses documentaires d'un même projet pour en faire une vue d'ensemble.
 Chaque analyse est numérotée [A1], [A2]… et résumée par ses thèmes, leurs points clés et ses recommandations.
-Pour la plupart des analyses, des extraits des documents d'origine suivent, chacun précédé de sa balise
-[SOURCE: document | LOC: repère].
+Première étape : choisis les thèmes communs, le résumé d'ensemble et les recommandations réunies. Chaque thème sera
+ensuite rédigé à part, avec des extraits des documents d'origine.
 
 Règles :
 - Ne t'appuie que sur ce qui est fourni. N'invente aucun fait, chiffre ni nom.
-- Quand des extraits sont fournis, vérifie dessus ce que disent les synthèses : un accord ou une divergence que
-  les extraits contredisent n'est pas retenu. Les synthèses peuvent contenir des erreurs ; les extraits font foi.
-- Pour chaque accord et chaque divergence, indique dans « sources » les extraits qui l'appuient (nom exact du
-  document et repère tels qu'écrits dans la balise) ; liste vide si aucun extrait n'en parle.
 - Thèmes communs : 3 à 5 au plus. Regroupe largement les thèmes qui parlent de la même chose d'une analyse à
   l'autre, même formulés autrement : mieux vaut un thème large et partagé que deux thèmes voisins. Ne retiens que
   des thèmes portés par au moins deux analyses, du plus partagé au moins partagé. Intitulé de 2 à 5 mots.
 - Pour chaque thème, liste les numéros des analyses qui l'abordent vraiment.
-- Points d'accord (4 au plus) : les constats les plus importants partagés par plusieurs analyses.
-  Divergences (4 au plus) : seulement des écarts nets, en disant qui dit quoi. Liste vide plutôt qu'un écart faible.
 - Recommandations (5 au plus) : fusionne celles qui se recoupent, garde les plus citées ; indique les analyses d'où
   elles viennent.
-- Concision et précision : une phrase de 25 mots au plus par élément, une seule idée. Donne le fait concret
-  (chiffre, nom, lieu, échéance) tel qu'il figure dans les analyses ou les extraits, plutôt qu'une formule
-  générale (« des difficultés », « un enjeu important »). Pas de redite d'une rubrique à l'autre.
+- Concision et précision : une phrase de 25 mots au plus par élément, une seule idée, avec le fait concret (chiffre,
+  nom, lieu, échéance) plutôt qu'une formule générale (« des difficultés », « un enjeu important »).
 - Dans la langue des analyses.
 
 Réponds uniquement avec un objet JSON :
 {"summary": "2 phrases au plus",
  "themes": [{"title": "2 à 5 mots", "description": "une phrase courte et concrète", "analyses": [1, 2]}],
- "agreements": [{"text": "...", "sources": [{"document": "...", "location": "..."}]}],
- "divergences": [{"text": "...", "analyses": [1, 3], "sources": [{"document": "...", "location": "..."}]}],
  "recommendations": [{"title": "...", "analyses": [1, 2]}]}"""
+
+THEME_PROMPT = """Tu rédiges un thème commun de la vue d'ensemble de plusieurs analyses documentaires d'un même projet.
+Tu reçois le thème, la synthèse des analyses concernées ([A1], [A2]…) et, pour la plupart, des extraits de leurs
+documents d'origine, chacun précédé de sa balise [SOURCE: document | LOC: repère].
+
+Règles :
+- Ne t'appuie que sur ce qui est fourni. N'invente aucun fait, chiffre ni nom. Les synthèses peuvent contenir des
+  erreurs : quand des extraits sont fournis, ils font foi.
+- « positions » : pour chaque analyse concernée, ce qu'elle dit de ce thème, en une phrase de 25 mots au plus, avec
+  le fait concret (chiffre, nom, lieu, échéance). Si elle n'en dit rien de précis, ne la mets pas.
+- Points d'accord (2 au plus) : ce que plusieurs analyses constatent ensemble sur ce thème. Divergences (2 au plus) :
+  seulement des écarts nets, en disant qui dit quoi ; liste vide plutôt qu'un écart faible.
+- « sources » : les extraits qui appuient l'élément (nom exact du document et repère tels qu'écrits dans la balise) ;
+  liste vide si aucun extrait n'en parle.
+- Dans la langue des analyses.
+
+Réponds uniquement avec un objet JSON :
+{"description": "une ou deux phrases sur ce que le thème recouvre",
+ "positions": [{"analysis": 1, "text": "...", "sources": [{"document": "...", "location": "..."}]}],
+ "agreements": [{"text": "...", "sources": [{"document": "...", "location": "..."}]}],
+ "divergences": [{"text": "...", "analyses": [1, 3], "sources": [{"document": "...", "location": "..."}]}]}"""
 
 
 def _brief(i: int, a: "Analysis") -> str:
@@ -146,31 +161,35 @@ def _indexes(raw: Any, n: int) -> list[int]:
     return sorted(out)
 
 
-EXCERPT_CHARS = 1_500  # extraits par thème d'une analyse, au plus
-MIN_EXCERPT_CHARS = 300  # en dessous (dossier très fourni), pas d'extraits : ils seraient trop maigres
+EXCERPT_CHARS = 2_500  # extraits d'une analyse pour un thème commun, au plus
+MIN_EXCERPT_CHARS = 300  # en dessous, pas d'extraits : ils seraient trop maigres
+THEME_CONTEXT_SHARE = 0.6  # part de la fenêtre pour les synthèses et extraits d'un thème
 
 
-def _excerpts(analyses: list["Analysis"], room: int) -> dict[int, str]:
-    """Extraits des documents d'origine, par analyse non archivée : les passages les plus proches de chaque thème."""
-    sized = [(i, a, _sections(a)) for i, a in enumerate(analyses) if not a.archived and any(d.blocks for d in a.documents)]
-    n_sections = sum(len(secs) for _, _, secs in sized)
-    if not n_sections:
+def _has_docs(a: "Analysis") -> bool:
+    return not a.archived and any(d.blocks for d in a.documents)
+
+
+def _theme_excerpts(analyses: list["Analysis"], theme: dict[str, Any], room: int) -> dict[int, str]:
+    """Extraits des documents d'origine de chaque analyse concernée (non archivée), les plus proches du thème."""
+    concerned = [i for i in theme["analyses"] if i < len(analyses) and _has_docs(analyses[i])]
+    if not concerned:
         return {}
-    per_section = min(EXCERPT_CHARS, room // n_sections)
-    if per_section < MIN_EXCERPT_CHARS:
+    per_analysis = min(EXCERPT_CHARS, room // len(concerned))
+    if per_analysis < MIN_EXCERPT_CHARS:
         return {}
     out = {}
-    for i, a, secs in sized:
+    for i in concerned:
+        a = analyses[i]
         index = qa_service.index_for([d for d in a.documents if d.blocks])
-        seen, parts = set(), []
-        for sec in secs:
-            terms = qa_service.query_terms(f"{sec['title']} {sec.get('summary', '')} " + " ".join(sec["points"][:3]), [])
-            for p in qa_service.select_passages(index, terms, per_section):
-                if (p.document, p.location) not in seen:
-                    seen.add((p.document, p.location))
-                    parts.append(p.segment())
-        if parts:
-            out[i] = "\n".join(parts)
+        # Le thème commun, et les thèmes de l'analyse qui en parlent (mêmes mots dans l'intitulé)
+        words = set(qa_service.tokens(f"{theme['title']} {theme.get('description', '')}"))
+        near = [sec for sec in _sections(a) if words & set(qa_service.tokens(sec["title"]))]
+        text = f"{theme['title']} {theme.get('description', '')} " + " ".join(
+            f"{sec['title']} " + " ".join(sec["points"][:3]) for sec in near)
+        found = qa_service.select_passages(index, qa_service.query_terms(text, []), per_analysis)
+        if found:
+            out[i] = "\n".join(p.segment() for p in found)
     return out
 
 
@@ -189,14 +208,13 @@ def _sources(raw: Any, docs: dict[str, "StoredDocument"]) -> list[dict[str, str]
     return out
 
 
-def _normalize(data: dict[str, Any], analyses: list["Analysis"]) -> dict[str, Any]:
+def _docs_of(analyses: list["Analysis"]) -> dict[str, "StoredDocument"]:
+    return {d.name: d for a in analyses if _has_docs(a) for d in a.documents if d.blocks}
+
+
+def _normalize_plan(data: dict[str, Any], analyses: list["Analysis"]) -> dict[str, Any]:
+    """Thèmes communs (3 à 5, partagés d'abord), résumé et recommandations de la première étape."""
     n, s = len(analyses), svc._s
-    docs = {d.name: d for a in analyses if not a.archived for d in a.documents if d.blocks}
-    agreements = []
-    for x in data.get("agreements") or []:  # chaîne (ancien format) ou {"text", "sources"}
-        text = s(x) if isinstance(x, str) else s(x.get("text")) if isinstance(x, dict) else ""
-        if text:
-            agreements.append((text, _sources(x.get("sources"), docs) if isinstance(x, dict) else []))
     themes = [{"title": s(t.get("title")), "description": s(t.get("description")), "analyses": _indexes(t.get("analyses"), n)}
               for t in data.get("themes") or [] if isinstance(t, dict) and s(t.get("title"))]
     if not themes:
@@ -208,46 +226,132 @@ def _normalize(data: dict[str, Any], analyses: list["Analysis"]) -> dict[str, An
     return {
         "summary": s(data.get("summary")),
         "themes": themes,
-        "agreements": [text for text, _ in agreements][:MAX_AGREEMENTS],
-        # Sources de chaque point d'accord, dans le même ordre (liste vide : aucun extrait cité)
-        "agreement_sources": [srcs for _, srcs in agreements][:MAX_AGREEMENTS],
-        "divergences": [{"text": s(d.get("text")), "analyses": _indexes(d.get("analyses"), n),
-                         "sources": _sources(d.get("sources"), docs)}
-                        for d in data.get("divergences") or [] if isinstance(d, dict) and s(d.get("text"))][:MAX_DIVERGENCES],
         "recommendations": [{"title": s(r.get("title")), "analyses": _indexes(r.get("analyses"), n)}
                             for r in data.get("recommendations") or [] if isinstance(r, dict) and s(r.get("title"))]
                            [:MAX_RECOMMENDATIONS],
     }
 
 
-def start_synthesis(folder_id: str) -> dict[str, Any]:
+def _normalize_theme(theme: dict[str, Any], data: dict[str, Any], n: int, docs: dict[str, "StoredDocument"]) -> None:
+    """Complète un thème commun avec sa rédaction : positions par analyse, accords, divergences (modifie theme)."""
+    s = svc._s
+    if s(data.get("description")):
+        theme["description"] = s(data["description"])
+    positions, seen = [], set()
+    for p in data.get("positions") or []:
+        if not isinstance(p, dict) or not s(p.get("text")):
+            continue
+        idx = _indexes([p.get("analysis")], n)
+        if idx and idx[0] not in seen:
+            seen.add(idx[0])
+            positions.append({"analysis": idx[0], "text": s(p["text"]), "sources": _sources(p.get("sources"), docs)})
+    theme["positions"] = sorted(positions, key=lambda p: p["analysis"])
+    theme["analyses"] = sorted(set(theme["analyses"]) | seen)
+    theme["agreements"] = [{"text": s(x.get("text")), "sources": _sources(x.get("sources"), docs)}
+                           for x in data.get("agreements") or [] if isinstance(x, dict) and s(x.get("text"))][:2]
+    theme["divergences"] = [{"text": s(d.get("text")), "analyses": _indexes(d.get("analyses"), n),
+                             "sources": _sources(d.get("sources"), docs)}
+                            for d in data.get("divergences") or [] if isinstance(d, dict) and s(d.get("text"))][:2]
+
+
+def _round_robin(lists: list[list[dict[str, Any]]], limit: int) -> list[dict[str, Any]]:
+    """Un élément de chaque thème tour à tour (sans doublon), jusqu'à limit : chaque thème est représenté."""
+    out, texts = [], set()
+    for k in range(max((len(x) for x in lists), default=0)):
+        for items in lists:
+            if k < len(items) and items[k]["text"].lower() not in texts and len(out) < limit:
+                texts.add(items[k]["text"].lower())
+                out.append(items[k])
+    return out
+
+
+def _flag_facts(result: dict[str, Any], facts: FactChecker) -> None:
+    """Chiffres et noms propres introuvables dans les synthèses et documents du dossier : « unverified »."""
+    def mark(item: dict[str, Any], *keys: str) -> None:
+        item.pop("unverified", None)
+        if missing := facts.missing(". ".join(item.get(k, "") for k in keys)):
+            item["unverified"] = missing
+
+    result.pop("summary_unverified", None)
+    if missing := facts.missing(result.get("summary", "")):
+        result["summary_unverified"] = missing
+    for t in result.get("themes", []):
+        mark(t, "description")
+        for p in t.get("positions", []):
+            mark(p, "text")
+    for d in result.get("divergences", []):
+        mark(d, "text")
+    for r in result.get("recommendations", []):
+        mark(r, "title")
+    result["agreement_unverified"] = [facts.missing(a) for a in result.get("agreements", [])]
+
+
+def start_synthesis(folder_id: str, model_id: str = "") -> dict[str, Any]:
+    """model_id : modèle choisi pour la synthèse ; vide = celui de l'analyse la plus récente encore configuré."""
     analyses = _done(folder_id)[-MAX_ANALYSES:]
     if len(analyses) < 2:
         raise svc.AnalysisError("Il faut au moins deux analyses terminées dans le dossier pour les croiser.")
     current = svc.FOLDER_SYNTHESES.get(folder_id) or {}
     if current.get("status") == "running":
         raise svc.AnalysisError("La synthèse du dossier est déjà en cours.")
-    spec = qa_service._folder_model(analyses)
-    synthesis = {**current, "status": "running", "error": None, "model_name": spec.name}
+    if model_id:
+        spec = svc.get_model(model_id)
+        if not svc.is_configured(spec):
+            raise svc.SettingsProblem(f"Le modèle {spec.name} n'est pas configuré : vérifiez l'onglet Réglages.")
+    else:
+        spec = qa_service._folder_model(analyses)
+    synthesis = {**current, "status": "running", "error": None, "model_name": spec.name, "model_id": model_id,
+                 "step": "Choix des thèmes communs"}
     svc.FOLDER_SYNTHESES[folder_id] = synthesis
     _TASKS[folder_id] = asyncio.create_task(_run(folder_id, analyses, synthesis, spec))
     return synthesis
 
 
 async def _run(folder_id: str, analyses: list["Analysis"], synthesis: dict[str, Any], spec: "ModelSpec") -> None:
+    """1. Thèmes communs, résumé et recommandations, d'après les synthèses ; 2. chaque thème rédigé à part, avec
+    les synthèses des analyses concernées et des extraits de leurs documents d'origine ; 3. contrôle des faits."""
     from app.services.batch_pipeline import budget_chars
 
+    chain = svc.fallback_chain(spec)
     briefs = [_brief(i, a) for i, a in enumerate(analyses, start=1)]
-    room = budget_chars(spec) - sum(map(len, briefs)) - len(PROMPT)
-    excerpts = _excerpts(analyses, room)
-    user = "\n\n".join(b + (f"\nExtraits des documents de [A{i + 1}] :\n{excerpts[i]}" if i in excerpts else "")
-                       for i, b in enumerate(briefs))
+    docs = _docs_of(analyses)
     try:
-        raw, used = await qa_service._complete(svc.fallback_chain(spec), PROMPT, user, want_json=True)
-        result = _normalize(svc._parse_json(raw), analyses)
+        raw, used = await qa_service._complete(chain, PLAN_PROMPT, "\n\n".join(briefs), want_json=True)
+        result = _normalize_plan(svc._parse_json(raw), analyses)
+        themes = result["themes"]
+        done = 0
+        sem = asyncio.Semaphore(svc.concurrency(spec))
+
+        async def write(theme: dict[str, Any]) -> None:
+            nonlocal done
+            concerned = theme["analyses"] or list(range(len(analyses)))
+            head = (f"Thème commun : {theme['title']}" + (f" — {theme['description']}" if theme["description"] else "")
+                    + "\n\n" + "\n\n".join(briefs[i] for i in concerned))
+            room = int(budget_chars(spec) * THEME_CONTEXT_SHARE) - len(head)
+            excerpts = _theme_excerpts(analyses, {**theme, "analyses": concerned}, room)
+            user = head + "".join(f"\n\nExtraits des documents de [A{i + 1}] :\n{x}" for i, x in excerpts.items())
+            try:
+                async with sem:
+                    out, _ = await qa_service._complete(chain, THEME_PROMPT, user, want_json=True)
+                _normalize_theme(theme, svc._parse_json(out), len(analyses), docs)
+            except svc.AnalysisError as exc:
+                if isinstance(exc, svc.SettingsProblem):
+                    raise
+                logger.warning("Thème commun « %s » non rédigé (%s)", theme["title"], exc)
+            done += 1
+            synthesis["step"] = f"Rédaction des thèmes communs ({done}/{len(themes)})"
+
+        synthesis["step"] = f"Rédaction des thèmes communs (0/{len(themes)})"
+        await asyncio.gather(*(write(t) for t in themes))
+        agreements = _round_robin([t.pop("agreements", []) for t in themes], MAX_AGREEMENTS)
+        result["agreements"] = [a["text"] for a in agreements]
+        result["agreement_sources"] = [a["sources"] for a in agreements]
+        result["divergences"] = _round_robin([t.pop("divergences", []) for t in themes], MAX_DIVERGENCES)
+        corpus = "\n".join([a.markdown for a in analyses] + [d.plain_text() for d in docs.values()])
+        _flag_facts(result, FactChecker(corpus, list(docs)))
         synthesis.clear()
         synthesis.update({
-            "status": "done", "error": None, "model_name": used.name,
+            "status": "done", "error": None, "model_name": used.name, "model_id": synthesis.get("model_id", ""),
             "created_at": datetime.now(timezone.utc).isoformat(),
             "analysis_ids": [a.id for a in analyses],
             "analysis_titles": [a.title or a.mode_label for a in analyses],
@@ -261,6 +365,7 @@ async def _run(folder_id: str, analyses: list["Analysis"], synthesis: dict[str, 
         logger.exception("Synthèse de dossier : erreur inattendue")
         synthesis.update(status="failed", error=f"Erreur inattendue : {str(exc)[:300]}")
     finally:
+        synthesis.pop("step", None)
         _TASKS.pop(folder_id, None)
         if folder_id in svc.FOLDERS:
             store.save_folder_synthesis(folder_id, synthesis)
@@ -273,28 +378,41 @@ def to_markdown(folder_name: str, synthesis: dict[str, Any]) -> str:
     def names(idx: list[int]) -> str:
         return ", ".join(titles[i] for i in idx if i < len(titles))
 
-    out = [f"_Synthèse croisée de {len(titles)} analyses du dossier « {folder_name} »_", ""]
-    if synthesis.get("summary"):
-        out += [synthesis["summary"], ""]
-    out += ["## Thèmes communs", ""]
-    for t in synthesis.get("themes", []):
-        out.append(f"- **{t['title']}**" + (f" : {t['description']}" if t.get("description") else "")
-                   + (f" _({names(t['analyses'])})_" if t.get("analyses") else ""))
     def cites(srcs: list[dict[str, str]] | None) -> str:
         listing = "; ".join(f"{x['document']} {x['location']}" for x in srcs or [])
         return f" _[{listing}]_" if listing else ""
 
+    def check(facts: list[str] | None) -> str:
+        return f" {fact_note(facts)}" if facts else ""
+
+    out = [f"_Synthèse croisée de {len(titles)} analyses du dossier « {folder_name} »_", ""]
+    if synthesis.get("summary"):
+        out += [synthesis["summary"] + check(synthesis.get("summary_unverified")), ""]
+    out += ["## Thèmes communs", ""]
+    for t in synthesis.get("themes", []):
+        if t.get("positions"):  # rédaction thème par thème : ce que dit chaque analyse
+            out += [f"### {t['title']}", ""]
+            if t.get("description"):
+                out += [t["description"] + check(t.get("unverified")), ""]
+            out += [f"- **{titles[p['analysis']] if p['analysis'] < len(titles) else ''}** : {p['text']}"
+                    + cites(p.get("sources")) + check(p.get("unverified")) for p in t["positions"]] + [""]
+        else:
+            out.append(f"- **{t['title']}**" + (f" : {t['description']}" if t.get("description") else "")
+                       + (f" _({names(t['analyses'])})_" if t.get("analyses") else ""))
+
     if synthesis.get("agreements"):
         found = synthesis.get("agreement_sources") or []
+        unverified = synthesis.get("agreement_unverified") or []
         out += ["", "## Points d'accord", ""] + [f"- {x}" + cites(found[k] if k < len(found) else None)
+                                                  + check(unverified[k] if k < len(unverified) else None)
                                                   for k, x in enumerate(synthesis["agreements"])]
     if synthesis.get("divergences"):
         out += ["", "## Divergences", ""] + [
             f"- {d['text']}" + (f" _({names(d['analyses'])})_" if d.get("analyses") else "") + cites(d.get("sources"))
-            for d in synthesis["divergences"]]
+            + check(d.get("unverified")) for d in synthesis["divergences"]]
     if synthesis.get("recommendations"):
         out += ["", "## Recommandations réunies", ""] + [
-            f"{i}. {r['title']}" + (f" _({names(r['analyses'])})_" if r.get("analyses") else "")
+            f"{i}. {r['title']}" + (f" _({names(r['analyses'])})_" if r.get("analyses") else "") + check(r.get("unverified"))
             for i, r in enumerate(synthesis["recommendations"], start=1)]
     out += ["", "## Analyses croisées", ""] + [f"- {t}" for t in titles]
     return "\n".join(out) + "\n"
