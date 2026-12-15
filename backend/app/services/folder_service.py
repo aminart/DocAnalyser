@@ -25,6 +25,10 @@ logger = logging.getLogger("analyse")
 
 MAX_ANALYSES = 20  # au-delà, les plus récentes : la requête doit tenir dans la fenêtre du modèle
 POINTS_PER_THEME = 6
+# Synthèse croisée courte : au plus tant de thèmes communs, accords, divergences et recommandations
+MIN_THEMES, MAX_THEMES = 3, 5
+MAX_AGREEMENTS = MAX_DIVERGENCES = 4
+MAX_RECOMMENDATIONS = 5
 _TASKS: dict[str, asyncio.Task] = {}
 
 
@@ -95,15 +99,22 @@ Règles :
   les extraits contredisent n'est pas retenu. Les synthèses peuvent contenir des erreurs ; les extraits font foi.
 - Pour chaque accord et chaque divergence, indique dans « sources » les extraits qui l'appuient (nom exact du
   document et repère tels qu'écrits dans la balise) ; liste vide si aucun extrait n'en parle.
-- Thèmes communs : regroupe les thèmes qui parlent de la même chose d'une analyse à l'autre, même formulés autrement. Donne d'abord ceux que portent le plus d'analyses. Un thème propre à une seule analyse n'est retenu que s'il est important. 3 à 8 thèmes.
+- Thèmes communs : 3 à 5 au plus. Regroupe largement les thèmes qui parlent de la même chose d'une analyse à
+  l'autre, même formulés autrement : mieux vaut un thème large et partagé que deux thèmes voisins. Ne retiens que
+  des thèmes portés par au moins deux analyses, du plus partagé au moins partagé. Intitulé de 2 à 5 mots.
 - Pour chaque thème, liste les numéros des analyses qui l'abordent vraiment.
-- Points d'accord : constats partagés par plusieurs analyses. Divergences : constats qui se contredisent ou diffèrent nettement d'une analyse à l'autre, en disant qui dit quoi.
-- Recommandations : fusionne celles qui se recoupent ; indique les analyses d'où elles viennent.
-- Phrases courtes, dans la langue des analyses.
+- Points d'accord (4 au plus) : les constats les plus importants partagés par plusieurs analyses.
+  Divergences (4 au plus) : seulement des écarts nets, en disant qui dit quoi. Liste vide plutôt qu'un écart faible.
+- Recommandations (5 au plus) : fusionne celles qui se recoupent, garde les plus citées ; indique les analyses d'où
+  elles viennent.
+- Concision et précision : une phrase de 25 mots au plus par élément, une seule idée. Donne le fait concret
+  (chiffre, nom, lieu, échéance) tel qu'il figure dans les analyses ou les extraits, plutôt qu'une formule
+  générale (« des difficultés », « un enjeu important »). Pas de redite d'une rubrique à l'autre.
+- Dans la langue des analyses.
 
 Réponds uniquement avec un objet JSON :
 {"summary": "2 phrases au plus",
- "themes": [{"title": "...", "description": "une phrase", "analyses": [1, 2]}],
+ "themes": [{"title": "2 à 5 mots", "description": "une phrase courte et concrète", "analyses": [1, 2]}],
  "agreements": [{"text": "...", "sources": [{"document": "...", "location": "..."}]}],
  "divergences": [{"text": "...", "analyses": [1, 3], "sources": [{"document": "...", "location": "..."}]}],
  "recommendations": [{"title": "...", "analyses": [1, 2]}]}"""
@@ -191,17 +202,21 @@ def _normalize(data: dict[str, Any], analyses: list["Analysis"]) -> dict[str, An
     if not themes:
         raise svc.AnalysisError("Le modèle n'a dégagé aucun thème commun : réessayez avec « Refaire ».")
     themes.sort(key=lambda t: -len(t["analyses"]))
+    shared = [t for t in themes if len(t["analyses"]) > 1]
+    # Thèmes partagés d'abord ; un thème propre à une analyse ne complète que si les partagés sont trop peu nombreux
+    themes = (shared + [t for t in themes if len(t["analyses"]) <= 1][:max(0, MIN_THEMES - len(shared))])[:MAX_THEMES]
     return {
         "summary": s(data.get("summary")),
         "themes": themes,
-        "agreements": [text for text, _ in agreements],
+        "agreements": [text for text, _ in agreements][:MAX_AGREEMENTS],
         # Sources de chaque point d'accord, dans le même ordre (liste vide : aucun extrait cité)
-        "agreement_sources": [srcs for _, srcs in agreements],
+        "agreement_sources": [srcs for _, srcs in agreements][:MAX_AGREEMENTS],
         "divergences": [{"text": s(d.get("text")), "analyses": _indexes(d.get("analyses"), n),
                          "sources": _sources(d.get("sources"), docs)}
-                        for d in data.get("divergences") or [] if isinstance(d, dict) and s(d.get("text"))],
+                        for d in data.get("divergences") or [] if isinstance(d, dict) and s(d.get("text"))][:MAX_DIVERGENCES],
         "recommendations": [{"title": s(r.get("title")), "analyses": _indexes(r.get("analyses"), n)}
-                            for r in data.get("recommendations") or [] if isinstance(r, dict) and s(r.get("title"))],
+                            for r in data.get("recommendations") or [] if isinstance(r, dict) and s(r.get("title"))]
+                           [:MAX_RECOMMENDATIONS],
     }
 
 

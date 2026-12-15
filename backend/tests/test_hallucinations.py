@@ -244,3 +244,24 @@ def test_synthese_de_dossier_appuyee_sur_les_documents():
     assert out["divergences"][0]["sources"] == []
     md = folder_service.to_markdown("Projet", {**out, "analysis_titles": ["Parcours", "Archivée"]})
     assert "- Badge en retard _[cr.txt L1]_" in md
+
+
+def test_synthese_de_dossier_courte():
+    analyses = [svc.Analysis(id=f"c{i}", mode="global", level="detail", model_id="T:m", language="fr", cite=True,
+                             documents=[], created_at=datetime.now(), status="done", result={"themes": []})
+                for i in range(3)]
+    out = folder_service._normalize({
+        "themes": [{"title": f"Seul {k}", "analyses": [1]} for k in range(3)]
+        + [{"title": f"Partagé {k}", "analyses": [1, 2]} for k in range(6)],
+        "agreements": [f"Accord {k}" for k in range(7)],
+        "divergences": [{"text": f"Écart {k}", "analyses": [1, 2]} for k in range(6)],
+        "recommendations": [{"title": f"Reco {k}", "analyses": [1]} for k in range(8)],
+    }, analyses)
+    assert [t["title"] for t in out["themes"]] == [f"Partagé {k}" for k in range(5)]
+    assert len(out["agreements"]) == len(out["agreement_sources"]) == 4
+    assert len(out["divergences"]) == 4 and len(out["recommendations"]) == 5
+    few = folder_service._normalize({"themes": [{"title": "Partagé", "analyses": [1, 2]}, {"title": "Seul A", "analyses": [1]},
+                                                {"title": "Seul B", "analyses": [2]}, {"title": "Seul C", "analyses": [3]}]},
+                                    analyses)
+    assert [t["title"] for t in few["themes"]] == ["Partagé", "Seul A", "Seul B"]
+    assert "3 à 5 au plus" in folder_service.PROMPT
