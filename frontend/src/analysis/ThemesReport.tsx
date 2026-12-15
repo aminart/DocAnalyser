@@ -14,8 +14,11 @@ import {
   modelLabel,
   CoverageNote,
   FactNotice,
+  GapsNote,
+  OffSourceNotice,
   QuoteNotice,
   SourceRef,
+  VisionNotice,
   shortDocName,
   themeColor,
 } from './ui';
@@ -311,6 +314,7 @@ export const ThemesReport: React.FC<{
             })}
             <div className="px-3 pt-1">
               <CoverageNote coverage={result.coverage} />
+              <GapsNote gaps={result.coverage_gaps} />
             </div>
           </div>
         </aside>
@@ -426,6 +430,11 @@ export const ThemesReport: React.FC<{
                             <span className=" text-[17px] leading-[1.6] text-ink-body">{p.body}</span>
                           )}
                           <FactNotice facts={p.unverified} />
+                          <OffSourceNotice facts={p.off_source} />
+                          {p.reviewed === 'corrected' && (
+                            <span className="text-xs text-ink-muted">Corrigé à la relecture de fidélité</span>
+                          )}
+                          {showSources && <VisionNotice sources={p.sources} />}
                           {showSources && p.sources.length > 0 && (
                             <span className="flex flex-wrap gap-1.5">
                               {p.sources.map((s, j) => (

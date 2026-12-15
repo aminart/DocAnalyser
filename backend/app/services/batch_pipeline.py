@@ -315,11 +315,16 @@ async def extract(analysis: svc.Analysis, chain: list[svc.ModelSpec], checker: s
             if key in seen:  # même élément extrait deux fois (chevauchement de lots)
                 continue
             seen.add(key)
+            check = checker.check(text) if kind == "verbatim" else ""
+            if check == "absent":
+                # « Verbatim » introuvable dans les documents : gardé comme simple propos rapporté, pour que la
+                # rédaction ne le reprenne pas entre guillemets comme une citation exacte.
+                kind = "fait"
             items.append(Item(
                 id=f"e{len(items) + 1}", kind=kind, text=text,
                 document=svc._match_doc(svc._s(raw.get("document")), doc_names) or "",
                 location=svc._s(raw.get("location")), speaker=svc._s(raw.get("speaker")),
-                quote_check=checker.check(text) if kind == "verbatim" else "",
+                quote_check=check,
             ))
     if not items:
         raise svc.AnalysisError("Aucun élément n'a pu être extrait des documents.")

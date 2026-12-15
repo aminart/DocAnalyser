@@ -1,9 +1,11 @@
 """Vue d'ensemble d'un dossier de l'historique.
 
 1. Les chiffres du dossier et les thèmes de chaque analyse, calculés sans le modèle (instantané).
-2. La synthèse croisée, à la demande : le modèle lit les synthèses des analyses terminées du dossier (pas les
-   documents d'origine, qui n'existent plus pour une analyse archivée) et en tire les thèmes communs, avec les
-   analyses qui les portent, les points d'accord, les divergences et les recommandations réunies.
+2. La synthèse croisée, à la demande : le modèle lit les synthèses des analyses terminées du dossier et en tire
+   les thèmes communs, avec les analyses qui les portent, les points d'accord, les divergences et les
+   recommandations réunies. Pour les analyses non archivées, des extraits des documents d'origine (trouvés par
+   recherche de mots-clés, thème par thème) accompagnent les synthèses : accords et divergences citent alors leurs
+   sources, vérifiées comme celles d'une analyse. Une analyse archivée n'a plus que sa synthèse.
    Elle est enregistrée avec le dossier, se refait à la demande et s'exporte comme une synthèse.
 """
 from __future__ import annotations
@@ -84,9 +86,15 @@ def overview(folder_id: str) -> dict[str, Any]:
 
 PROMPT = """Tu croises plusieurs analyses documentaires d'un même projet pour en faire une vue d'ensemble.
 Chaque analyse est numérotée [A1], [A2]… et résumée par ses thèmes, leurs points clés et ses recommandations.
+Pour la plupart des analyses, des extraits des documents d'origine suivent, chacun précédé de sa balise
+[SOURCE: document | LOC: repère].
 
 Règles :
 - Ne t'appuie que sur ce qui est fourni. N'invente aucun fait, chiffre ni nom.
+- Quand des extraits sont fournis, vérifie dessus ce que disent les synthèses : un accord ou une divergence que
+  les extraits contredisent n'est pas retenu. Les synthèses peuvent contenir des erreurs ; les extraits font foi.
+- Pour chaque accord et chaque divergence, indique dans « sources » les extraits qui l'appuient (nom exact du
+  document et repère tels qu'écrits dans la balise) ; liste vide si aucun extrait n'en parle.
 - Thèmes communs : regroupe les thèmes qui parlent de la même chose d'une analyse à l'autre, même formulés autrement. Donne d'abord ceux que portent le plus d'analyses. Un thème propre à une seule analyse n'est retenu que s'il est important. 3 à 8 thèmes.
 - Pour chaque thème, liste les numéros des analyses qui l'abordent vraiment.
 - Points d'accord : constats partagés par plusieurs analyses. Divergences : constats qui se contredisent ou diffèrent nettement d'une analyse à l'autre, en disant qui dit quoi.
@@ -96,8 +104,8 @@ Règles :
 Réponds uniquement avec un objet JSON :
 {"summary": "2 phrases au plus",
  "themes": [{"title": "...", "description": "une phrase", "analyses": [1, 2]}],
- "agreements": ["..."],
- "divergences": [{"text": "...", "analyses": [1, 3]}],
+ "agreements": [{"text": "...", "sources": [{"document": "...", "location": "..."}]}],
+ "divergences": [{"text": "...", "analyses": [1, 3], "sources": [{"document": "...", "location": "..."}]}],
  "recommendations": [{"title": "...", "analyses": [1, 2]}]}"""
 
 
@@ -127,8 +135,57 @@ def _indexes(raw: Any, n: int) -> list[int]:
     return sorted(out)
 
 
+EXCERPT_CHARS = 1_500  # extraits par thème d'une analyse, au plus
+MIN_EXCERPT_CHARS = 300  # en dessous (dossier très fourni), pas d'extraits : ils seraient trop maigres
+
+
+def _excerpts(analyses: list["Analysis"], room: int) -> dict[int, str]:
+    """Extraits des documents d'origine, par analyse non archivée : les passages les plus proches de chaque thème."""
+    sized = [(i, a, _sections(a)) for i, a in enumerate(analyses) if not a.archived and any(d.blocks for d in a.documents)]
+    n_sections = sum(len(secs) for _, _, secs in sized)
+    if not n_sections:
+        return {}
+    per_section = min(EXCERPT_CHARS, room // n_sections)
+    if per_section < MIN_EXCERPT_CHARS:
+        return {}
+    out = {}
+    for i, a, secs in sized:
+        index = qa_service.index_for([d for d in a.documents if d.blocks])
+        seen, parts = set(), []
+        for sec in secs:
+            terms = qa_service.query_terms(f"{sec['title']} {sec.get('summary', '')} " + " ".join(sec["points"][:3]), [])
+            for p in qa_service.select_passages(index, terms, per_section):
+                if (p.document, p.location) not in seen:
+                    seen.add((p.document, p.location))
+                    parts.append(p.segment())
+        if parts:
+            out[i] = "\n".join(parts)
+    return out
+
+
+def _sources(raw: Any, docs: dict[str, "StoredDocument"]) -> list[dict[str, str]]:
+    """Sources citées par le modèle, gardées seulement si le document et le repère existent."""
+    from app.services.source_lookup import location_exists
+
+    out = []
+    for src in raw if isinstance(raw, list) else []:
+        if not isinstance(src, dict):
+            continue
+        name = svc._match_doc(svc._s(src.get("document")), list(docs))
+        loc = svc._s(src.get("location"))
+        if name and loc and location_exists(docs[name], loc) and {"document": name, "location": loc} not in out:
+            out.append({"document": name, "location": loc})
+    return out
+
+
 def _normalize(data: dict[str, Any], analyses: list["Analysis"]) -> dict[str, Any]:
     n, s = len(analyses), svc._s
+    docs = {d.name: d for a in analyses if not a.archived for d in a.documents if d.blocks}
+    agreements = []
+    for x in data.get("agreements") or []:  # chaîne (ancien format) ou {"text", "sources"}
+        text = s(x) if isinstance(x, str) else s(x.get("text")) if isinstance(x, dict) else ""
+        if text:
+            agreements.append((text, _sources(x.get("sources"), docs) if isinstance(x, dict) else []))
     themes = [{"title": s(t.get("title")), "description": s(t.get("description")), "analyses": _indexes(t.get("analyses"), n)}
               for t in data.get("themes") or [] if isinstance(t, dict) and s(t.get("title"))]
     if not themes:
@@ -137,8 +194,11 @@ def _normalize(data: dict[str, Any], analyses: list["Analysis"]) -> dict[str, An
     return {
         "summary": s(data.get("summary")),
         "themes": themes,
-        "agreements": [s(x) for x in data.get("agreements") or [] if s(x)],
-        "divergences": [{"text": s(d.get("text")), "analyses": _indexes(d.get("analyses"), n)}
+        "agreements": [text for text, _ in agreements],
+        # Sources de chaque point d'accord, dans le même ordre (liste vide : aucun extrait cité)
+        "agreement_sources": [srcs for _, srcs in agreements],
+        "divergences": [{"text": s(d.get("text")), "analyses": _indexes(d.get("analyses"), n),
+                         "sources": _sources(d.get("sources"), docs)}
                         for d in data.get("divergences") or [] if isinstance(d, dict) and s(d.get("text"))],
         "recommendations": [{"title": s(r.get("title")), "analyses": _indexes(r.get("analyses"), n)}
                             for r in data.get("recommendations") or [] if isinstance(r, dict) and s(r.get("title"))],
@@ -160,7 +220,13 @@ def start_synthesis(folder_id: str) -> dict[str, Any]:
 
 
 async def _run(folder_id: str, analyses: list["Analysis"], synthesis: dict[str, Any], spec: "ModelSpec") -> None:
-    user = "\n\n".join(_brief(i, a) for i, a in enumerate(analyses, start=1))
+    from app.services.batch_pipeline import budget_chars
+
+    briefs = [_brief(i, a) for i, a in enumerate(analyses, start=1)]
+    room = budget_chars(spec) - sum(map(len, briefs)) - len(PROMPT)
+    excerpts = _excerpts(analyses, room)
+    user = "\n\n".join(b + (f"\nExtraits des documents de [A{i + 1}] :\n{excerpts[i]}" if i in excerpts else "")
+                       for i, b in enumerate(briefs))
     try:
         raw, used = await qa_service._complete(svc.fallback_chain(spec), PROMPT, user, want_json=True)
         result = _normalize(svc._parse_json(raw), analyses)
@@ -199,11 +265,18 @@ def to_markdown(folder_name: str, synthesis: dict[str, Any]) -> str:
     for t in synthesis.get("themes", []):
         out.append(f"- **{t['title']}**" + (f" : {t['description']}" if t.get("description") else "")
                    + (f" _({names(t['analyses'])})_" if t.get("analyses") else ""))
+    def cites(srcs: list[dict[str, str]] | None) -> str:
+        listing = "; ".join(f"{x['document']} {x['location']}" for x in srcs or [])
+        return f" _[{listing}]_" if listing else ""
+
     if synthesis.get("agreements"):
-        out += ["", "## Points d'accord", ""] + [f"- {x}" for x in synthesis["agreements"]]
+        found = synthesis.get("agreement_sources") or []
+        out += ["", "## Points d'accord", ""] + [f"- {x}" + cites(found[k] if k < len(found) else None)
+                                                  for k, x in enumerate(synthesis["agreements"])]
     if synthesis.get("divergences"):
         out += ["", "## Divergences", ""] + [
-            f"- {d['text']}" + (f" _({names(d['analyses'])})_" if d.get("analyses") else "") for d in synthesis["divergences"]]
+            f"- {d['text']}" + (f" _({names(d['analyses'])})_" if d.get("analyses") else "") + cites(d.get("sources"))
+            for d in synthesis["divergences"]]
     if synthesis.get("recommendations"):
         out += ["", "## Recommandations réunies", ""] + [
             f"{i}. {r['title']}" + (f" _({names(r['analyses'])})_" if r.get("analyses") else "")

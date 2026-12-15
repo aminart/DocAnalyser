@@ -515,6 +515,8 @@ class Analysis:
     deepening: dict[str, Any] = field(default_factory=dict)
     # Gros documents : False = synthèse courte (longueur bornée, détail en annexe) ; True = tout rédiger
     full_length: bool = False
+    # Relecture de fidélité (review_service) : chaque point relu par le modèle face à ses passages d'origine
+    review: bool = False
     # Présentation PowerPoint (slides_service) : {"status", "key", "done", "total", "error", "items"} ; vide = jamais préparée
     slides: dict[str, Any] = field(default_factory=dict)
     # Analyse personnalisée : {"name", "request", "instruction", "plan": [{"title", "scope"}], "tone", "actions_label"}
@@ -589,6 +591,7 @@ class Analysis:
             "markdown_edited": self.markdown_edited,
             "vision_model_id": self.vision_model_id,
             "full_length": self.full_length,
+            "review": self.review,
             "folder_id": self.folder_id or None,
             "archived": self.archived,
             "slides": self._slides(),
@@ -651,7 +654,7 @@ def guidance(analysis: Analysis) -> str:
 def create_analysis(
     document_ids: list[str], mode: str, level: str, model_id: str, language: str, cite: bool,
     sections: dict[str, str] | None = None, vision_model_id: str = "", full_length: bool = False,
-    custom: dict[str, Any] | None = None, folder_id: str = "",
+    custom: dict[str, Any] | None = None, folder_id: str = "", review: bool = False,
 ) -> Analysis:
     """sections : pages (ou slides) à analyser par document, par exemple {id: "12-45, 80"} ; absent = tout.
 
@@ -697,6 +700,7 @@ def create_analysis(
         id=str(uuid.uuid4()), mode=mode, level=level, model_id=model_id,
         language=language, cite=cite, documents=docs, created_at=datetime.now(timezone.utc),
         vision_model_id=vision_model_id, full_length=full_length, custom=custom, folder_id=folder_id,
+        review=review and mode != "flow",
     )
     ANALYSES[analysis.id] = analysis
     store.save_analysis(analysis)
@@ -715,7 +719,7 @@ def retry_analysis(old: Analysis) -> Analysis:
         raise AnalysisError("Seule une analyse échouée ou annulée peut être reprise.")
     new = create_analysis([d.id for d in old.documents], old.mode, old.level, old.model_id, old.language, old.cite,
                           vision_model_id=old.vision_model_id, full_length=old.full_length, custom=old.custom,
-                          folder_id=old.folder_id if old.folder_id in FOLDERS else "")
+                          folder_id=old.folder_id if old.folder_id in FOLDERS else "", review=old.review)
     delete_analysis(old)  # ses documents servent à la nouvelle : ils sont gardés
     return new
 
@@ -969,7 +973,13 @@ async def _run(analysis: Analysis, spec: ModelSpec) -> None:
         if analysis.mode == "compare":
             result["contradictions"] = normalize_contradictions(data.get("contradictions"), doc_names)
             result["stats"]["contradictions"] = len(result["contradictions"])
+        if analysis.review and analysis.mode != "flow":
+            from app.services import review_service
+
+            await review_service.review(analysis, chain, result)
         _flag_sources(result, analysis.documents)
+        if analysis.mode != "flow" and (gaps := coverage_gaps(result, analysis.documents)):
+            result["coverage_gaps"] = gaps
         analysis.title = result["title"] or analysis.title or analysis.mode_label
         result["title"] = analysis.title
         analysis.result = result
@@ -1028,20 +1038,88 @@ async def _fit_local_context(analysis: Analysis, spec: ModelSpec) -> None:
     logger.warning("Fenêtre d'Ollama pour %s : %s tokens (au lieu de %s prévus)", spec.name, ctx, planned)
 
 
+SOURCE_CONTEXT = 3  # lignes autour du repère cité où un chiffre ou un nom du point peut se trouver
+
+
+def _vision_anchors(doc: StoredDocument) -> set[str]:
+    """Repères (« Page 12 », « Image 3 ») dont tout le texte a été lu dans une image par le modèle de vision."""
+    from app.services.vision_service import PREFIX
+
+    marks = tuple(PREFIX.values())
+    vision = {b.location for b in doc.blocks if b.content.startswith(marks)}
+    return vision - {b.location for b in doc.blocks if not b.content.startswith(marks)}
+
+
 def _flag_sources(result: dict[str, Any], documents: list[StoredDocument]) -> None:
-    """Marque chaque source dont le repère n'existe pas dans le document (« found » à False)."""
-    from app.services.source_lookup import location_exists
+    """Vérifie les sources de chaque point.
+
+    - « found » à False : le repère n'existe pas dans le document ;
+    - « vision » à True : le passage cité a été lu dans une image par le modèle de vision (lecture à vérifier) ;
+    - point « off_source » : chiffres et noms du point présents dans les documents, mais pas dans les passages
+      qu'il cite (souvent un fait attribué à la mauvaise personne, au mauvais lieu ou au mauvais sujet).
+    """
+    from app.services import source_lookup
 
     by_name = {d.name: d for d in documents}
+    vision = {d.name: _vision_anchors(d) for d in documents}
     for t in result.get("themes") or []:
         for p in t["points"]:
+            cited: list[str] = []
             for src in p["sources"]:
                 doc = by_name.get(src["document"])
-                src["found"] = bool(doc and src["location"] and location_exists(doc, src["location"]))
+                idx = source_lookup.resolve(doc, src["location"]) if doc and src["location"] else []
+                src["found"] = bool(idx)
+                if not idx:
+                    continue
+                lines = source_lookup.doc_lines(doc)
+                if vision[doc.name] and all(lines[i].anchor in vision[doc.name] for i in idx):
+                    src["vision"] = True
+                lo, hi = max(0, min(idx) - SOURCE_CONTEXT), min(len(lines), max(idx) + SOURCE_CONTEXT + 1)
+                cited += [ln.text for ln in lines[lo:hi]]
+            p.pop("off_source", None)
+            if cited:
+                local = FactChecker("\n".join(cited))
+                missing = [f for f in local.missing(f"{p['lead']}. {p['body']}") if f not in p.get("unverified", [])]
+                if missing:
+                    p["off_source"] = missing
     for c in result.get("contradictions") or []:
         for side in c["sides"]:
             doc = by_name.get(side["document"])
-            side["found"] = bool(doc and side["location"] and location_exists(doc, side["location"]))
+            side["found"] = bool(doc and side["location"] and source_lookup.location_exists(doc, side["location"]))
+    if isinstance(result.get("stats"), dict) and result.get("themes"):
+        result["stats"]["off_source"] = sum(1 for t in result["themes"] for p in t["points"] if p.get("off_source"))
+
+
+GAP_MIN_LINES = 40  # documents plus courts : pas de contrôle (quelques lignes suffisent à tout couvrir)
+GAP_SHARE = 0.25  # fin de document jamais citée au-delà de cette part : signalée
+
+
+def coverage_gaps(result: dict[str, Any], documents: list[StoredDocument]) -> list[str]:
+    """Oublis probables, d'après les sources citées : fin d'un long document jamais citée.
+
+    Les modèles résument souvent bien le début d'un long texte et survolent la fin. Contrôle sans le modèle,
+    seulement quand les points citent leurs sources.
+    """
+    from app.services import source_lookup
+
+    themes = result.get("themes") or []
+    sources = [s for t in themes for p in t["points"] for s in p["sources"] if s.get("found")]
+    if not sources:
+        return []
+    gaps = []
+    for doc in documents:
+        lines = source_lookup.doc_lines(doc) if doc.blocks else []
+        if len(lines) < GAP_MIN_LINES:
+            continue
+        cited = [i for s in sources if s["document"] == doc.name for i in source_lookup.resolve(doc, s["location"])]
+        if not cited:
+            continue  # document jamais cité : déjà signalé à l'écran (« Aucun élément retenu de ce document »)
+        last = max(cited)
+        if (len(lines) - 1 - last) / len(lines) > GAP_SHARE:
+            share = round(100 * (len(lines) - 1 - last) / len(lines))
+            gaps.append(f"Rien n'est cité dans {doc.name} après « {lines[last].ref} » : la fin du document "
+                        f"(≈ {share} % du texte) est peut-être mal couverte.")
+    return gaps
 
 
 _JSON_STR = r'"((?:[^"\\]|\\.)*)"'

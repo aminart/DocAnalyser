@@ -46,6 +46,7 @@ export const analysisApi = {
     vision_model_id?: string;
     /** Gros documents : tout rédiger (true) plutôt qu'une synthèse courte avec le détail en annexe. */
     full_length?: boolean;
+    review?: boolean;
     /** Analyse personnalisée : consigne, plan, ton et rubrique finale. */
     custom?: CustomSpec;
     /** Dossier de l'historique où ranger l'analyse ; absent = sans dossier. */

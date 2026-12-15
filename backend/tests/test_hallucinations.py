@@ -99,3 +99,148 @@ def test_suite_de_reponse_hors_fenetre_refusee(monkeypatch):
     with pytest.raises(ResponseTooLong):
         asyncio.run(svc._complete(spec, "Consigne", "Corpus " + "y" * 60_000, want_json=False))
     assert svc._room_to_continue(spec, [{"role": "user", "content": "court"}], "x" * 2000)
+
+
+# ---------------------------------------------------------------------------
+# Contrôles par source, oublis, extraction, relecture de fidélité, synthèse de dossier
+# ---------------------------------------------------------------------------
+
+from app.services import folder_service, review_service, source_lookup, vision_service  # noqa: E402
+
+
+def _txt_doc(name, lines, doc_id=None):
+    content = "\n".join(f"L{i}: {t}" for i, t in enumerate(lines, start=1))
+    doc = svc.StoredDocument(doc_id or f"id-{name}", name, ".txt", 0, "", 1,
+                             [svc.AnchoredTextBlock(name, "Lignes", content)])
+    source_lookup._INDEX.pop(doc.id, None)
+    return doc
+
+
+def _point(lead, src, body=""):
+    return {"lead": lead, "body": body, "sources": src}
+
+
+def test_chiffre_pris_ailleurs_que_dans_le_passage_cite():
+    lines = ["Lyon : 12 participants."] + ["Texte neutre."] * 20 + ["Marseille : 45 participants."]
+    doc = _txt_doc("cr.txt", lines)
+    result = {"themes": [{"title": "T", "points": [
+        _point("Lyon compte 12 participants", [{"document": "cr.txt", "location": "L1"}]),
+        _point("Lyon compte 45 participants", [{"document": "cr.txt", "location": "L1"}]),
+        _point("Sans repère valable : 45", [{"document": "cr.txt", "location": "L99"}]),
+    ]}], "stats": {}}
+    svc._flag_sources(result, [doc])
+    pts = result["themes"][0]["points"]
+    assert "off_source" not in pts[0]
+    assert pts[1]["off_source"] == ["45"]
+    assert pts[2]["sources"][0]["found"] is False and "off_source" not in pts[2]
+    assert result["stats"]["off_source"] == 1
+
+
+def test_passage_lu_dans_une_image_signale():
+    doc = svc.StoredDocument("id-scan", "scan.pdf", ".pdf", 0, "", 2, [
+        svc.AnchoredTextBlock("scan.pdf", "Page 1", "Texte imprimé de la page."),
+        svc.AnchoredTextBlock("scan.pdf", "Page 2", vision_service.PREFIX["scanned_page"] + "\nBudget : 30 000 euros"),
+    ])
+    source_lookup._INDEX.pop(doc.id, None)
+    result = {"themes": [{"title": "T", "points": [
+        _point("Budget", [{"document": "scan.pdf", "location": "Page 2"}]),
+        _point("Texte", [{"document": "scan.pdf", "location": "Page 1"}]),
+    ]}]}
+    svc._flag_sources(result, [doc])
+    assert result["themes"][0]["points"][0]["sources"][0]["vision"] is True
+    assert "vision" not in result["themes"][0]["points"][1]["sources"][0]
+
+
+def test_fin_de_document_jamais_citee():
+    doc = _txt_doc("long.txt", [f"Ligne {i}" for i in range(1, 101)])
+    cite = lambda loc: {"themes": [{"title": "T", "points": [  # noqa: E731
+        {**_point("x", [{"document": "long.txt", "location": loc, "found": True}])}]}]}
+    gaps = svc.coverage_gaps(cite("L40"), [doc])
+    assert len(gaps) == 1 and "après « L40 »" in gaps[0] and "60 %" in gaps[0]
+    assert svc.coverage_gaps(cite("L95"), [doc]) == []
+    assert svc.coverage_gaps(cite("L5"), [_txt_doc("court.txt", ["a"] * 10)]) == []  # document court
+
+
+def test_verbatim_introuvable_garde_comme_simple_propos(monkeypatch):
+    doc = _txt_doc("e.txt", ["Participante : on attend toujours le badge."])
+    analysis = svc.Analysis(id="x", mode="global", level="detail", model_id="T:m", language="fr", cite=True,
+                            documents=[doc], created_at=datetime.now())
+
+    async def fake(analysis, chain, prompt, user, **kw):
+        return {"items": [
+            {"kind": "verbatim", "text": "on attend toujours le badge", "document": "e.txt", "location": "L1"},
+            {"kind": "verbatim", "text": "la direction nous a abandonnés", "document": "e.txt", "location": "L1"},
+        ], "topics": []}
+
+    monkeypatch.setattr(svc, "_call_json", fake)
+    monkeypatch.setattr(batch_pipeline, "_lot_load", lambda key: None)
+    monkeypatch.setattr(batch_pipeline, "_lot_save", lambda key, data: None)
+    checker = QuoteChecker(doc.plain_text())
+    items, _, _ = asyncio.run(batch_pipeline.extract(analysis, [_spec()], checker))
+    assert [(i.kind, i.quote_check) for i in items] == [("verbatim", "exact"), ("fait", "absent")]
+
+
+def test_relecture_corrige_et_retire(monkeypatch):
+    doc = _txt_doc("cr.txt", ["Lyon : 12 participants satisfaits.", "Le badge arrive en retard."])
+    analysis = svc.Analysis(id="rv", mode="global", level="detail", model_id="T:m", language="fr", cite=True,
+                            documents=[doc], created_at=datetime.now(), review=True)
+    result = {"themes": [{"title": "Accueil", "summary": "Accueil réussi.", "nuance": "", "points": [
+        _point("12 participants satisfaits à Lyon", [{"document": "cr.txt", "location": "L1"}]),
+        _point("Badge livré avec 3 jours de retard", [{"document": "cr.txt", "location": "L2"}]),
+        _point("Les managers sont débordés", [{"document": "cr.txt", "location": "L2"}]),
+    ]}], "stats": {}, "sources": [{"document": "cr.txt", "citations": 3}]}
+    sent = []
+
+    async def fake(analysis, chain, prompt, user):
+        sent.append(user)
+        return {"summary": "Accueil réussi.", "points": [
+            {"n": 1, "verdict": "ok"}, {"n": 2, "verdict": "corrige", "lead": "Badge livré en retard", "body": ""},
+            {"n": 3, "verdict": "retire"}]}
+
+    monkeypatch.setattr(batch_pipeline, "_cached_call_json", fake)
+    asyncio.run(review_service.review(analysis, [_spec()], result))
+    theme = result["themes"][0]
+    assert "L2: Le badge arrive en retard." in sent[0]
+    assert [p["lead"] for p in theme["points"]] == ["12 participants satisfaits à Lyon", "Badge livré en retard"]
+    assert theme["points"][1]["reviewed"] == "corrected"
+    assert "1 point retiré" in theme["note"] and "Les managers sont débordés" in theme["note"]
+    assert result["stats"]["points"] == 2 and result["stats"]["corrected"] == 1
+    assert result["sources"][0]["citations"] == 2
+
+
+def test_relecture_ne_vide_jamais_un_theme(monkeypatch):
+    doc = _txt_doc("cr.txt", ["Rien."])
+    analysis = svc.Analysis(id="rv2", mode="global", level="detail", model_id="T:m", language="fr", cite=True,
+                            documents=[doc], created_at=datetime.now(), review=True)
+    result = {"themes": [{"title": "T", "summary": "", "nuance": "", "points": [_point("A", [])]}], "stats": {}}
+
+    async def fake(analysis, chain, prompt, user):
+        return {"points": [{"n": 1, "verdict": "retire"}]}
+
+    monkeypatch.setattr(batch_pipeline, "_cached_call_json", fake)
+    asyncio.run(review_service.review(analysis, [_spec()], result))
+    assert len(result["themes"][0]["points"]) == 1 and "à vérifier" in result["themes"][0]["note"]
+
+
+def test_synthese_de_dossier_appuyee_sur_les_documents():
+    doc = _txt_doc("cr.txt", ["Le badge arrive en retard le premier jour.", "Les tuteurs sont disponibles."], "id-dossier")
+    a = svc.Analysis(id="fd", mode="global", level="detail", model_id="T:m", language="fr", cite=True,
+                     documents=[doc], created_at=datetime.now(), status="done", title="Parcours",
+                     result={"kind": "themes", "themes": [{"title": "Badge", "summary": "Badge en retard",
+                                                           "points": [{"lead": "badge premier jour"}]}]})
+    archived = svc.Analysis(id="fa", mode="global", level="detail", model_id="T:m", language="fr", cite=True,
+                            documents=[], created_at=datetime.now(), status="done", archived=True,
+                            result={"kind": "themes", "themes": [{"title": "Badge", "points": []}]})
+    excerpts = folder_service._excerpts([a, archived], 20_000)
+    assert list(excerpts) == [0] and "badge arrive en retard" in excerpts[0]
+    out = folder_service._normalize({
+        "themes": [{"title": "Badge", "analyses": [1, 2]}],
+        "agreements": ["Ancien format", {"text": "Badge en retard", "sources": [
+            {"document": "cr.txt", "location": "L1"}, {"document": "cr.txt", "location": "L99"}]}],
+        "divergences": [{"text": "Tuteurs", "analyses": [1], "sources": [{"document": "autre.txt", "location": "L1"}]}],
+    }, [a, archived])
+    assert out["agreements"] == ["Ancien format", "Badge en retard"]
+    assert out["agreement_sources"] == [[], [{"document": "cr.txt", "location": "L1"}]]
+    assert out["divergences"][0]["sources"] == []
+    md = folder_service.to_markdown("Projet", {**out, "analysis_titles": ["Parcours", "Archivée"]})
+    assert "- Badge en retard _[cr.txt L1]_" in md

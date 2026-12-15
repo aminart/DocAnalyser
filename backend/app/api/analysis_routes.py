@@ -47,6 +47,8 @@ class AnalysisCreate(BaseModel):
     vision_model_id: str = ""
     # Gros documents : False = synthèse courte (longueur bornée, détail en annexe) ; True = tout rédiger
     full_length: bool = False
+    # Relecture de fidélité : chaque point relu par le modèle face à ses passages d'origine (analyse plus longue)
+    review: bool = False
     # Analyse personnalisée : consigne, plan, ton et rubrique finale (obligatoire en mode « custom »)
     custom: CustomSpec | None = None
     # Dossier de l'historique où ranger l'analyse ; vide = sans dossier
@@ -118,7 +120,7 @@ async def create_analysis(payload: AnalysisCreate) -> dict:
         analysis = svc.create_analysis(
             payload.document_ids, payload.mode, payload.level, payload.model_id, payload.language, payload.cite,
             payload.sections, payload.vision_model_id, payload.full_length,
-            payload.custom.model_dump() if payload.custom else None, payload.folder_id,
+            payload.custom.model_dump() if payload.custom else None, payload.folder_id, payload.review,
         )
     except svc.AnalysisError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

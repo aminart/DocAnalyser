@@ -121,6 +121,7 @@ def _refresh_totals(result: dict[str, Any], doc_names: list[str]) -> None:
         "quotes": sum(1 for t in themes if t["quote"]),
         "quotes_exact": sum(1 for t in themes if t["quote_check"] == "exact"),
         "unverified": sum(1 for t in themes for x in [t, *t["points"]] if x.get("unverified")),
+        "off_source": sum(1 for t in themes for p in t["points"] if p.get("off_source")),
     })
 
 

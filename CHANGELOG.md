@@ -10,6 +10,16 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 - Contrôle des faits dans les synthèses : chaque chiffre, date ou nom propre d'un point clé, d'un résumé de thème
   ou de « En bref » qui ne figure nulle part dans les documents est signalé « À vérifier » (à l'écran et dans les
   exports), comme les citations introuvables. Contrôle sans le modèle, donc sans temps d'analyse en plus.
+- Contrôle par source : un chiffre ou un nom présent dans les documents, mais pas dans le passage que cite le point,
+  est signalé « À vérifier, absent du passage cité » (souvent un fait attribué à la mauvaise personne ou au
+  mauvais lieu). Un point qui ne s'appuie que sur une image lue par le modèle de vision le dit aussi.
+- Oublis : quand la fin d'un long document n'est jamais citée par la synthèse, l'écran de résultat le signale.
+- Option « Relecture de fidélité » au lancement : le modèle relit chaque point face à son passage d'origine,
+  corrige ce qui n'y figure pas et retire ce qui n'est pas appuyé (les points retirés restent listés sous le
+  thème). L'analyse dure environ un tiers de plus.
+- Synthèse croisée d'un dossier : pour les analyses non archivées, le modèle reçoit aussi des extraits des
+  documents d'origine (thème par thème) et s'en sert pour vérifier les synthèses ; points d'accord et
+  divergences citent leurs sources.
 
 ### Modifié
 
@@ -24,6 +34,8 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 - Gros documents : un thème dont les passages d'origine ne tiennent pas dans une requête est rédigé en plusieurs
   parties, au lieu d'écrire ses derniers points sans leur texte d'origine.
+- Gros documents : une citation introuvable dans les documents dès l'extraction n'est plus reprise comme
+  verbatim, seulement comme propos rapporté.
 - Ollama : la fenêtre réellement ouverte est aussi lue pour un Ollama installé sur un serveur, et pour
   l'approfondissement ; les Questions respectent la taille de requête des modèles locaux. Une réponse trop longue
   n'est plus poursuivie au-delà de la fenêtre (le début du document aurait été coupé sans prévenir) : la synthèse

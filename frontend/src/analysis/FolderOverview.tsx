@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { analysisApi } from './api';
-import { FolderOverview, FolderSynthesis, HistoryFolder } from './types';
+import { FolderOverview, FolderSynthesis, HistoryFolder, SourceRef } from './types';
+import { shortDocName } from './ui';
 
 const POLL_MS = 1500;
 const EXPORTS = [
@@ -21,6 +22,14 @@ const section = 'm-0 mb-2.5 text-xs font-bold uppercase tracking-[0.07em] text-i
 const smallButton = 'min-h-8 rounded-lg border border-line-strong bg-surface px-3 text-[13px] font-semibold text-ink hover:bg-bg disabled:opacity-50';
 const countTag = 'ml-1.5 whitespace-nowrap rounded-full bg-surface-3 px-2 py-px text-[11px] font-semibold text-ink-muted';
 
+/** Extraits des documents d'origine qui appuient un point d'accord ou une divergence. */
+const Cites: React.FC<{ sources?: SourceRef[] }> = ({ sources }) =>
+  sources && sources.length > 0 ? (
+    <span className="mt-0.5 block text-xs text-ink-muted">
+      {sources.map((x) => [shortDocName(x.document), x.location].filter(Boolean).join(' ')).join(' · ')}
+    </span>
+  ) : null;
+
 /** Synthèse croisée : thèmes communs (une colonne par analyse), accords, divergences, recommandations réunies. */
 const Synthesis: React.FC<{ folderId: string; synthesis: FolderSynthesis; onRedo: () => void; busy: boolean }> = ({
   folderId,
@@ -36,7 +45,8 @@ const Synthesis: React.FC<{ folderId: string; synthesis: FolderSynthesis; onRedo
       <div className="mb-3 flex flex-wrap items-center gap-2.5">
         <span className="rounded-full bg-ia-soft px-2.5 py-0.5 text-xs font-bold text-ia">Synthèse croisée</span>
         <span className="flex-1 text-[13px] text-ink-muted">
-          Faite le {when(s.created_at)} avec {s.model_name}, à partir des {plural(titles.length, 'synthèse')} du dossier
+          Faite le {when(s.created_at)} avec {s.model_name}, à partir des {plural(titles.length, 'synthèse')} du dossier,
+          vérifiées sur des extraits des documents d’origine (sauf analyses archivées, dont il ne reste que la synthèse)
         </span>
         <button type="button" onClick={onRedo} disabled={busy} className={smallButton}>
           Refaire
@@ -111,8 +121,11 @@ const Synthesis: React.FC<{ folderId: string; synthesis: FolderSynthesis; onRedo
           <div>
             <p className={`${section} text-success-text`}>Points d’accord</p>
             <ul className="m-0 list-disc pl-[18px] text-sm">
-              {(s.agreements ?? []).map((a) => (
-                <li key={a} className="mb-1.5">{a}</li>
+              {(s.agreements ?? []).map((a, k) => (
+                <li key={a} className="mb-1.5">
+                  {a}
+                  <Cites sources={s.agreement_sources?.[k]} />
+                </li>
               ))}
             </ul>
           </div>
@@ -123,6 +136,7 @@ const Synthesis: React.FC<{ folderId: string; synthesis: FolderSynthesis; onRedo
                 <li key={d.text} className="mb-1.5" title={names(d.analyses)}>
                   {d.text}
                   {d.analyses.length > 0 && <span className={countTag}>{plural(d.analyses.length, 'analyse')}</span>}
+                  <Cites sources={d.sources} />
                 </li>
               ))}
             </ul>

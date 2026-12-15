@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { analysisApi } from './api';
-import { Analysis, Coverage, QuoteCheck } from './types';
+import { Analysis, Coverage, QuoteCheck, SourceRef as Source } from './types';
 import logoApp from '../assets/docanalyser.svg';
 
 /* ---------- Icônes (traits 24×24) ---------- */
@@ -660,6 +660,39 @@ export const FactNotice: React.FC<{ facts?: string[] }> = ({ facts }) =>
     >
       À vérifier, introuvable{facts.length > 1 ? 's' : ''} dans les documents : {facts.join(', ')}
     </span>
+  ) : null;
+
+/** Chiffres ou noms présents dans les documents, mais pas dans le passage que cite le point. */
+export const OffSourceNotice: React.FC<{ facts?: string[] }> = ({ facts }) =>
+  facts && facts.length > 0 ? (
+    <span
+      className="inline-flex w-fit flex-wrap items-center gap-1.5 rounded-md bg-warning-soft px-2 py-0.5 text-xs font-semibold text-warning-text"
+      title="Ces chiffres ou noms figurent ailleurs dans les documents : vérifiez qu'ils se rapportent bien à ce point."
+    >
+      À vérifier, absent{facts.length > 1 ? 's' : ''} du passage cité : {facts.join(', ')}
+    </span>
+  ) : null;
+
+/** Point qui ne s'appuie que sur du texte lu dans une image par le modèle de vision. */
+export const VisionNotice: React.FC<{ sources: Source[] }> = ({ sources }) => {
+  const found = sources.filter((s) => s.found !== false);
+  return found.length > 0 && found.every((s) => s.vision) ? (
+    <span className="text-xs font-semibold text-warning-text">
+      D'après une image lue par le modèle de vision : lecture à vérifier
+    </span>
+  ) : null;
+};
+
+/** Oublis probables : fin d'un long document que la synthèse ne cite jamais. */
+export const GapsNote: React.FC<{ gaps?: string[] }> = ({ gaps }) =>
+  gaps && gaps.length > 0 ? (
+    <ul className="m-0 flex list-none flex-col gap-1 p-0">
+      {gaps.map((g) => (
+        <li key={g} className="text-xs leading-normal text-warning-text">
+          {g}
+        </li>
+      ))}
+    </ul>
   ) : null;
 
 /** Indique qu'un corpus volumineux a été analysé par lots, et ce qu'il en reste hors thèmes. */

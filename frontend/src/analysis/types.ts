@@ -86,6 +86,7 @@ export interface SourceRef {
   document: string;
   location: string;
   found?: boolean; // false : le repère cité n'existe pas dans le document
+  vision?: boolean; // true : passage lu dans une image par le modèle de vision
 }
 
 /** Demande d'affichage d'un passage d'origine dans le panneau « Source ». */
@@ -112,6 +113,10 @@ export interface ThemePoint {
   sources: SourceRef[];
   /** Chiffres et noms propres du point introuvables dans les documents : à vérifier. */
   unverified?: string[];
+  /** Chiffres et noms présents dans les documents, mais pas dans les passages cités par le point. */
+  off_source?: string[];
+  /** Relecture de fidélité : point réécrit pour coller à ses passages d'origine. */
+  reviewed?: 'corrected';
 }
 
 export interface Theme {
@@ -176,6 +181,8 @@ export interface ThemesResult {
   brief: string;
   /** Chiffres et noms propres de « En bref » introuvables dans les documents. */
   brief_unverified?: string[];
+  /** Oublis probables : fin d'un long document jamais citée. */
+  coverage_gaps?: string[];
   themes: Theme[];
   actions: ActionItem[];
   sources: SourceCount[];
@@ -281,7 +288,9 @@ export interface FolderSynthesis {
   summary?: string;
   themes?: { title: string; description: string; analyses: number[] }[];
   agreements?: string[];
-  divergences?: { text: string; analyses: number[] }[];
+  /** Extraits des documents d'origine qui appuient chaque point d'accord, dans le même ordre. */
+  agreement_sources?: SourceRef[][];
+  divergences?: { text: string; analyses: number[]; sources?: SourceRef[] }[];
   recommendations?: { title: string; analyses: number[] }[];
 }
 
@@ -340,6 +349,8 @@ export interface Analysis {
   vision_model_id?: string;
   /** Gros documents : tout rédigé plutôt qu'une synthèse courte. */
   full_length?: boolean;
+  /** Relecture de fidélité : chaque point relu par le modèle face à ses passages d'origine. */
+  review?: boolean;
   /** Durée restante estimée (secondes), mesurée sur les premiers lots ; null si inconnue. */
   eta_seconds?: number | null;
   /** Appel au modèle en cours : il lit la demande (rien reçu) ou il écrit ; null si aucun. */
