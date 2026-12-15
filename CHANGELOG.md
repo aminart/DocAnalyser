@@ -23,6 +23,8 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 - Synthèse croisée d'un dossier plus courte et plus précise : 3 à 5 thèmes communs (partagés par au moins deux
   analyses), 4 points d'accord et 4 divergences au plus, 5 recommandations au plus ; une phrase concrète par
   élément (chiffre, nom, échéance) plutôt qu'une formule générale.
+- Questions sur un dossier : les réponses s'appuient sur les documents d'origine ; la synthèse d'une analyse ne
+  sert plus que si l'analyse est archivée (il ne reste rien d'autre), et une réponse qui s'y appuie le dit.
 
 ### Modifié
 

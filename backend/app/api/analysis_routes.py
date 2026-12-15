@@ -319,7 +319,7 @@ async def clear_folder_questions(folder_id: str) -> Response:
 @router.get("/folders/{folder_id}/source")
 async def get_folder_source(folder_id: str, document: str = "", location: str = "", text: str = "") -> dict:
     """Passage d'origine d'une source citée dans une réponse sur le dossier."""
-    _, docs = qa_service.folder_corpus(_folder(folder_id))
+    _, docs = qa_service.folder_corpus(_folder(folder_id), all_syntheses=True)
     return _source_in(docs, document, location, text)
 
 

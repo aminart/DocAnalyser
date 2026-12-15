@@ -139,7 +139,7 @@ describe('HistoryScreen', () => {
     fireEvent.click(await within(nav).findByRole('button', { name: /Projet RH/ }));
     fireEvent.click(screen.getByRole('tab', { name: 'Questions' }));
     expect(await screen.findByText(/2 analyses terminées/)).toBeTruthy();
-    expect(screen.getByText(/1 analyse archivée : synthèse seule/)).toBeTruthy();
+    expect(screen.getByText(/et la synthèse de l’analyse archivée/)).toBeTruthy();
     expect(screen.queryByText('Entretiens RH')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Que disent les analyses sur « Accueil » ?' }));
