@@ -59,6 +59,49 @@ def _actions(a: "Analysis") -> list[str]:
     return [x.get("title", "") for x in r.get("actions", [])]
 
 
+_ARTICLES = {"le", "la", "les", "l", "un", "une", "des", "du", "de", "d", "the", "a", "an", "of"}
+
+
+def _subject_key(title: str) -> str:
+    """Intitulé de thème ramené à ses mots (sans accents, articles ni ponctuation) pour compter les répétitions."""
+    import re
+    import unicodedata
+    text = "".join(c for c in unicodedata.normalize("NFKD", title.lower()) if not unicodedata.combining(c))
+    return " ".join(w for w in re.split(r"[^a-z0-9]+", text) if w and w not in _ARTICLES)
+
+
+def _subjects(sections: list[tuple["Analysis", list[dict[str, Any]]]]) -> list[dict[str, Any]]:
+    """Thèmes que plusieurs analyses ont titrés de la même façon (sans IA) ; vide si aucun ne se répète."""
+    groups: dict[str, dict[str, Any]] = {}
+    for a, secs in sections:
+        for s in secs:
+            key = _subject_key(s["title"])
+            if key:
+                g = groups.setdefault(key, {"title": s["title"], "ids": set()})
+                g["ids"].add(a.id)
+    shared = [{"title": g["title"], "analyses": len(g["ids"])} for g in groups.values() if len(g["ids"]) > 1]
+    return sorted(shared, key=lambda x: (-x["analyses"], x["title"].lower()))[:10]
+
+
+def _reliability(analyses: list["Analysis"]) -> dict[str, int]:
+    """Points clés des synthèses (hors parcours) : sourcés, à vérifier (fait introuvable ou hors du passage cité), sans source."""
+    out = {"points": 0, "sourced": 0, "unverified": 0, "no_source": 0}
+    for a in analyses:
+        r = a.result or {}
+        if r.get("kind") == "journey":
+            continue
+        for t in r.get("themes", []):
+            for p in t.get("points", []):
+                out["points"] += 1
+                if p.get("unverified") or p.get("off_source"):
+                    out["unverified"] += 1
+                elif p.get("sources"):
+                    out["sourced"] += 1
+                else:
+                    out["no_source"] += 1
+    return out
+
+
 def overview(folder_id: str) -> dict[str, Any]:
     """Chiffres du dossier, thèmes de chaque analyse et synthèse croisée enregistrée (sans appel au modèle)."""
     analyses = _done(folder_id)
@@ -84,6 +127,8 @@ def overview(folder_id: str) -> dict[str, Any]:
             "first": analyses[0].created_at.isoformat() if analyses else None,
             "last": analyses[-1].created_at.isoformat() if analyses else None,
         },
+        "reliability": _reliability(analyses),
+        "subjects": _subjects(sections),
         "synthesis": synthesis,
     }
 

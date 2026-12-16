@@ -322,6 +322,10 @@ export interface FolderTheme {
 export interface FolderOverview {
   analyses: { id: string; title: string; created_at: string; mode_label: string; documents: number; archived: boolean; sections: string[] }[];
   stats: { analyses: number; documents: number; themes: number; points: number; sources: number; first: string | null; last: string | null };
+  /** Points clés des synthèses : sourcés, à vérifier, sans source (calculé sans IA). */
+  reliability?: { points: number; sourced: number; unverified: number; no_source: number };
+  /** Thèmes titrés de la même façon par plusieurs analyses (sans IA) ; vide si aucun ne se répète. */
+  subjects?: { title: string; analyses: number }[];
   synthesis: FolderSynthesis | null;
 }
 

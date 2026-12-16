@@ -95,3 +95,22 @@ def test_synthese_croisee_demande_deux_analyses():
     r = client.post(f"/api/v2/folders/{folder['id']}/synthesis")
     assert r.status_code == 400 and "deux analyses" in r.json()["detail"]
     client.delete(f"/api/v2/folders/{folder['id']}")
+
+
+def test_tableau_de_bord_sans_ia():
+    from app.services import folder_service
+
+    def analysis(i, themes):
+        return svc.Analysis(id=f"d{i}", mode="global", level="detail", model_id="T:m", language="fr", cite=True,
+                            documents=[], created_at=datetime.now(), status="done", result={"themes": themes})
+
+    a1 = analysis(1, [{"title": "Le tutorat", "points": [{"lead": "x", "sources": [{"document": "a"}]},
+                                                         {"lead": "y", "sources": [{"document": "a"}], "unverified": ["3"]}]},
+                      {"title": "Accès", "points": [{"lead": "z"}]}])
+    a2 = analysis(2, [{"title": "Tutorat !", "points": [{"lead": "w", "sources": [{"document": "b"}], "off_source": ["Paul"]}]},
+                      {"title": "Formation", "points": []}])
+    sections = [(a, folder_service._sections(a)) for a in (a1, a2)]
+    # Même thème titré autrement (article, ponctuation) : compté deux fois ; un thème isolé n'est pas listé
+    assert folder_service._subjects(sections) == [{"title": "Le tutorat", "analyses": 2}]
+    assert folder_service._subjects(sections[:1]) == []
+    assert folder_service._reliability([a1, a2]) == {"points": 4, "sourced": 1, "unverified": 2, "no_source": 1}
