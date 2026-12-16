@@ -20,9 +20,11 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 - Synthèse croisée d'un dossier : pour les analyses non archivées, le modèle reçoit aussi des extraits des
   documents d'origine (thème par thème) et s'en sert pour vérifier les synthèses ; points d'accord et
   divergences citent leurs sources.
-- Synthèse croisée d'un dossier plus courte et plus précise : 3 à 5 thèmes communs (partagés par au moins deux
-  analyses), 4 points d'accord et 4 divergences au plus, 5 recommandations au plus ; une phrase concrète par
-  élément (chiffre, nom, échéance) plutôt qu'une formule générale.
+- Synthèse croisée d'un dossier plus précise et adaptée au contenu : 3 à 8 thèmes communs (partagés par au moins
+  deux analyses), puis « Ce que chaque analyse apporte en propre » (une ligne par analyse). Les autres rubriques
+  n'apparaissent que si les analyses les justifient : points d'accord et divergences (4 au plus), recommandations
+  (5 au plus), chiffres clés (6), questions ouvertes (4), évolution dans le temps (vagues successives, 4). Une
+  phrase concrète par élément (chiffre, nom, échéance) plutôt qu'une formule générale.
 - Synthèse croisée d'un dossier rédigée thème par thème : le modèle choisit d'abord les thèmes communs, puis rédige
   chacun avec les synthèses des analyses concernées et des extraits de leurs documents d'origine. Chaque thème
   commun est une fiche (plus de tableau à faire défiler) : ce qu'en dit chaque analyse, avec ses sources, et les

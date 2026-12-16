@@ -29,9 +29,10 @@ logger = logging.getLogger("analyse")
 MAX_ANALYSES = 20  # au-delà, les plus récentes : la requête doit tenir dans la fenêtre du modèle
 POINTS_PER_THEME = 6
 # Synthèse croisée courte : au plus tant de thèmes communs, accords, divergences et recommandations
-MIN_THEMES, MAX_THEMES = 3, 5
+MIN_THEMES, MAX_THEMES = 3, 8
 MAX_AGREEMENTS = MAX_DIVERGENCES = 4
 MAX_RECOMMENDATIONS = 5
+MAX_FIGURES, MAX_QUESTIONS, MAX_EVOLUTION = 6, 4, 4
 _TASKS: dict[str, asyncio.Task] = {}
 
 
@@ -91,19 +92,27 @@ def overview(folder_id: str) -> dict[str, Any]:
 # Synthèse croisée
 # ---------------------------------------------------------------------------
 
-PLAN_PROMPT = """Tu croises plusieurs analyses documentaires d'un même projet pour en faire une vue d'ensemble.
-Chaque analyse est numérotée [A1], [A2]… et résumée par ses thèmes, leurs points clés et ses recommandations.
-Première étape : choisis les thèmes communs, le résumé d'ensemble et les recommandations réunies. Chaque thème sera
-ensuite rédigé à part, avec des extraits des documents d'origine.
+PLAN_PROMPT = """Tu croises plusieurs analyses documentaires d'un même projet pour en faire une vue d'ensemble
+représentative de leur contenu. Chaque analyse est numérotée [A1], [A2]… et résumée par ses thèmes, leurs points
+clés et ses recommandations. Première étape : le résumé, les thèmes communs, ce que chaque analyse apporte en propre
+et les rubriques facultatives. Chaque thème commun sera ensuite rédigé à part, avec des extraits des documents.
 
 Règles :
 - Ne t'appuie que sur ce qui est fourni. N'invente aucun fait, chiffre ni nom.
-- Thèmes communs : 3 à 5 au plus. Regroupe largement les thèmes qui parlent de la même chose d'une analyse à
-  l'autre, même formulés autrement : mieux vaut un thème large et partagé que deux thèmes voisins. Ne retiens que
-  des thèmes portés par au moins deux analyses, du plus partagé au moins partagé. Intitulé de 2 à 5 mots.
-- Pour chaque thème, liste les numéros des analyses qui l'abordent vraiment.
-- Recommandations (5 au plus) : fusionne celles qui se recoupent, garde les plus citées ; indique les analyses d'où
-  elles viennent.
+- Thèmes communs : 3 à 8. Regroupe les thèmes qui parlent de la même chose d'une analyse à l'autre, même formulés
+  autrement : mieux vaut un thème large et partagé que deux thèmes voisins. Ne retiens que des thèmes portés par au
+  moins deux analyses, du plus partagé au moins partagé. Intitulé de 2 à 5 mots. Pour chaque thème, liste les
+  numéros des analyses qui l'abordent vraiment.
+- « specifics » : pour chaque analyse, ce qu'elle seule apporte d'important (un constat, un chiffre, un public, un
+  sujet absent des autres), en une phrase. Omets une analyse qui n'apporte rien de propre.
+- Rubriques facultatives : ne les remplis que si les analyses les justifient vraiment, sinon liste vide. Une
+  rubrique vide vaut mieux qu'une rubrique remplie de généralités.
+  « recommendations » (5 au plus) : seulement les recommandations, demandes ou décisions présentes dans les
+  analyses ; fusionne celles qui se recoupent.
+  « key_figures » (6 au plus) : les chiffres les plus parlants, recopiés tels quels, avec l'analyse qui les donne.
+  « open_questions » (4 au plus) : ce que les analyses laissent explicitement sans réponse ou à approfondir.
+  « evolution » (4 au plus) : seulement si les analyses sont des vagues successives sur le même sujet (dates
+  différentes) : ce qui s'améliore, se dégrade ou apparaît d'une vague à l'autre.
 - Concision et précision : une phrase de 25 mots au plus par élément, une seule idée, avec le fait concret (chiffre,
   nom, lieu, échéance) plutôt qu'une formule générale (« des difficultés », « un enjeu important »).
 - Dans la langue des analyses.
@@ -111,7 +120,11 @@ Règles :
 Réponds uniquement avec un objet JSON :
 {"summary": "2 phrases au plus",
  "themes": [{"title": "2 à 5 mots", "description": "une phrase courte et concrète", "analyses": [1, 2]}],
- "recommendations": [{"title": "...", "analyses": [1, 2]}]}"""
+ "specifics": [{"analysis": 1, "text": "..."}],
+ "recommendations": [{"title": "...", "analyses": [1, 2]}],
+ "key_figures": [{"text": "...", "analysis": 1}],
+ "open_questions": ["..."],
+ "evolution": ["..."]}"""
 
 THEME_PROMPT = """Tu rédiges un thème commun de la vue d'ensemble de plusieurs analyses documentaires d'un même projet.
 Tu reçois le thème, la synthèse des analyses concernées ([A1], [A2]…) et, pour la plupart, des extraits de leurs
@@ -122,8 +135,9 @@ Règles :
   erreurs : quand des extraits sont fournis, ils font foi.
 - « positions » : pour chaque analyse concernée, ce qu'elle dit de ce thème, en une phrase de 25 mots au plus, avec
   le fait concret (chiffre, nom, lieu, échéance). Si elle n'en dit rien de précis, ne la mets pas.
-- Points d'accord (2 au plus) : ce que plusieurs analyses constatent ensemble sur ce thème. Divergences (2 au plus) :
-  seulement des écarts nets, en disant qui dit quoi ; liste vide plutôt qu'un écart faible.
+- Points d'accord (2 au plus) et divergences (2 au plus) : facultatifs, liste vide s'il n'y en a pas. Un accord
+  est un constat que plusieurs analyses font ensemble sur ce thème ; une divergence, un écart net entre analyses,
+  en disant qui dit quoi. Liste vide plutôt qu'un accord évident ou un écart faible.
 - « sources » : les extraits qui appuient l'élément (nom exact du document et repère tels qu'écrits dans la balise) ;
   liste vide si aucun extrait n'en parle.
 - Dans la langue des analyses.
@@ -213,7 +227,7 @@ def _docs_of(analyses: list["Analysis"]) -> dict[str, "StoredDocument"]:
 
 
 def _normalize_plan(data: dict[str, Any], analyses: list["Analysis"]) -> dict[str, Any]:
-    """Thèmes communs (3 à 5, partagés d'abord), résumé et recommandations de la première étape."""
+    """Plan de la première étape : thèmes communs (3 à 8, partagés d'abord), résumé, apports propres et rubriques facultatives."""
     n, s = len(analyses), svc._s
     themes = [{"title": s(t.get("title")), "description": s(t.get("description")), "analyses": _indexes(t.get("analyses"), n)}
               for t in data.get("themes") or [] if isinstance(t, dict) and s(t.get("title"))]
@@ -223,9 +237,26 @@ def _normalize_plan(data: dict[str, Any], analyses: list["Analysis"]) -> dict[st
     shared = [t for t in themes if len(t["analyses"]) > 1]
     # Thèmes partagés d'abord ; un thème propre à une analyse ne complète que si les partagés sont trop peu nombreux
     themes = (shared + [t for t in themes if len(t["analyses"]) <= 1][:max(0, MIN_THEMES - len(shared))])[:MAX_THEMES]
+    specifics, seen = [], set()
+    for x in data.get("specifics") or []:
+        idx = _indexes([x.get("analysis")], n) if isinstance(x, dict) else []
+        if idx and idx[0] not in seen and s(x.get("text")):
+            seen.add(idx[0])
+            specifics.append({"analysis": idx[0], "text": s(x["text"])})
+
+    def strings(key: str, limit: int) -> list[str]:
+        return [s(x) for x in data.get(key) or [] if s(x)][:limit]
+
     return {
         "summary": s(data.get("summary")),
         "themes": themes,
+        # Ce que chaque analyse apporte en propre (une ligne par analyse, absente si rien de propre)
+        "specifics": sorted(specifics, key=lambda x: x["analysis"]),
+        # Rubriques facultatives : vides quand les analyses ne les justifient pas
+        "key_figures": [{"text": s(f.get("text")), "analyses": _indexes([f.get("analysis")], n)}
+                        for f in data.get("key_figures") or [] if isinstance(f, dict) and s(f.get("text"))][:MAX_FIGURES],
+        "open_questions": strings("open_questions", MAX_QUESTIONS),
+        "evolution": strings("evolution", MAX_EVOLUTION),
         "recommendations": [{"title": s(r.get("title")), "analyses": _indexes(r.get("analyses"), n)}
                             for r in data.get("recommendations") or [] if isinstance(r, dict) and s(r.get("title"))]
                            [:MAX_RECOMMENDATIONS],
@@ -283,6 +314,10 @@ def _flag_facts(result: dict[str, Any], facts: FactChecker) -> None:
         mark(d, "text")
     for r in result.get("recommendations", []):
         mark(r, "title")
+    for x in result.get("specifics", []) + result.get("key_figures", []):
+        mark(x, "text")
+    for key in ("open_questions", "evolution"):
+        result[f"{key}_unverified"] = [facts.missing(x) for x in result.get(key, [])]
     result["agreement_unverified"] = [facts.missing(a) for a in result.get("agreements", [])]
 
 
@@ -400,6 +435,14 @@ def to_markdown(folder_name: str, synthesis: dict[str, Any]) -> str:
             out.append(f"- **{t['title']}**" + (f" : {t['description']}" if t.get("description") else "")
                        + (f" _({names(t['analyses'])})_" if t.get("analyses") else ""))
 
+    if synthesis.get("specifics"):
+        out += ["", "## Ce que chaque analyse apporte en propre", ""] + [
+            f"- **{titles[x['analysis']] if x['analysis'] < len(titles) else ''}** : {x['text']}" + check(x.get("unverified"))
+            for x in synthesis["specifics"]]
+    if synthesis.get("key_figures"):
+        out += ["", "## Chiffres clés", ""] + [
+            f"- {f['text']}" + (f" _({names(f['analyses'])})_" if f.get("analyses") else "") + check(f.get("unverified"))
+            for f in synthesis["key_figures"]]
     if synthesis.get("agreements"):
         found = synthesis.get("agreement_sources") or []
         unverified = synthesis.get("agreement_unverified") or []
@@ -414,5 +457,10 @@ def to_markdown(folder_name: str, synthesis: dict[str, Any]) -> str:
         out += ["", "## Recommandations réunies", ""] + [
             f"{i}. {r['title']}" + (f" _({names(r['analyses'])})_" if r.get("analyses") else "") + check(r.get("unverified"))
             for i, r in enumerate(synthesis["recommendations"], start=1)]
+    for key, label in (("open_questions", "Questions ouvertes"), ("evolution", "Évolution dans le temps")):
+        if synthesis.get(key):
+            flags = synthesis.get(f"{key}_unverified") or []
+            out += ["", f"## {label}", ""] + [f"- {x}" + check(flags[k] if k < len(flags) else None)
+                                               for k, x in enumerate(synthesis[key])]
     out += ["", "## Analyses croisées", ""] + [f"- {t}" for t in titles]
     return "\n".join(out) + "\n"

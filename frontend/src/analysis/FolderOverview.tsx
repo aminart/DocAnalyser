@@ -30,7 +30,7 @@ const Cites: React.FC<{ sources?: SourceRef[] }> = ({ sources }) =>
     </span>
   ) : null;
 
-/** Synthèse croisée : thèmes communs (une colonne par analyse), accords, divergences, recommandations réunies. */
+/** Synthèse croisée : thèmes communs, apports propres, puis seulement les rubriques que le modèle a remplies. */
 const Synthesis: React.FC<{
   folderId: string;
   synthesis: FolderSynthesis;
@@ -128,33 +128,71 @@ const Synthesis: React.FC<{
         })}
       </div>
 
+      {(s.specifics?.length ?? 0) > 0 && (
+        <>
+          <p className={`${section} mt-4`}>Ce que chaque analyse apporte en propre</p>
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-sm">
+            {s.specifics!.map((x) => (
+              <li key={x.analysis} className="flex gap-2">
+                <span className="mt-[7px] h-[7px] w-[7px] shrink-0 rounded-full bg-ia" />
+                <span className="min-w-0">
+                  <span className="font-semibold text-ink">{titles[x.analysis]}</span>
+                  <span className="text-ink-muted"> : </span>
+                  <span className="text-ink-body">{x.text}</span>
+                  <FactNotice facts={x.unverified} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {(s.key_figures?.length ?? 0) > 0 && (
+        <>
+          <p className={`${section} mt-4`}>Chiffres clés</p>
+          <ul className="m-0 list-disc pl-[18px] text-sm">
+            {s.key_figures!.map((f) => (
+              <li key={f.text} className="mb-1.5">
+                {f.text}
+                {f.analyses.length > 0 && <span className="text-ink-muted"> ({names(f.analyses)})</span>}
+                <FactNotice facts={f.unverified} />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
       {((s.agreements?.length ?? 0) > 0 || (s.divergences?.length ?? 0) > 0) && (
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
-          <div>
-            <p className={`${section} text-success-text`}>Points d’accord</p>
-            <ul className="m-0 list-disc pl-[18px] text-sm">
-              {(s.agreements ?? []).map((a, k) => (
-                <li key={a} className="mb-1.5">
-                  {a}
-                  <Cites sources={s.agreement_sources?.[k]} />
-                  <FactNotice facts={s.agreement_unverified?.[k]} />
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div>
-            <p className={`${section} text-warning-text`}>Divergences</p>
-            <ul className="m-0 list-disc pl-[18px] text-sm">
-              {(s.divergences ?? []).map((d) => (
-                <li key={d.text} className="mb-1.5" title={names(d.analyses)}>
-                  {d.text}
-                  {d.analyses.length > 0 && <span className={countTag}>{plural(d.analyses.length, 'analyse')}</span>}
-                  <Cites sources={d.sources} />
-                  <FactNotice facts={d.unverified} />
-                </li>
-              ))}
-            </ul>
-          </div>
+        <div className={`mt-4 grid gap-4 ${(s.agreements?.length ?? 0) > 0 && (s.divergences?.length ?? 0) > 0 ? 'md:grid-cols-2' : ''}`}>
+          {(s.agreements?.length ?? 0) > 0 && (
+            <div>
+              <p className={`${section} text-success-text`}>Points d’accord</p>
+              <ul className="m-0 list-disc pl-[18px] text-sm">
+                {s.agreements!.map((a, k) => (
+                  <li key={a} className="mb-1.5">
+                    {a}
+                    <Cites sources={s.agreement_sources?.[k]} />
+                    <FactNotice facts={s.agreement_unverified?.[k]} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {(s.divergences?.length ?? 0) > 0 && (
+            <div>
+              <p className={`${section} text-warning-text`}>Divergences</p>
+              <ul className="m-0 list-disc pl-[18px] text-sm">
+                {s.divergences!.map((d) => (
+                  <li key={d.text} className="mb-1.5" title={names(d.analyses)}>
+                    {d.text}
+                    {d.analyses.length > 0 && <span className={countTag}>{plural(d.analyses.length, 'analyse')}</span>}
+                    <Cites sources={d.sources} />
+                    <FactNotice facts={d.unverified} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
 
@@ -171,6 +209,27 @@ const Synthesis: React.FC<{
             ))}
           </ol>
         </>
+      )}
+
+      {(
+        [
+          ['Questions ouvertes', s.open_questions, s.open_questions_unverified],
+          ['Évolution dans le temps', s.evolution, s.evolution_unverified],
+        ] as const
+      ).map(([label, items, flags]) =>
+        (items?.length ?? 0) > 0 ? (
+          <React.Fragment key={label}>
+            <p className={`${section} mt-4`}>{label}</p>
+            <ul className="m-0 list-disc pl-[18px] text-sm">
+              {items!.map((x, k) => (
+                <li key={x} className="mb-1.5">
+                  {x}
+                  <FactNotice facts={flags?.[k]} />
+                </li>
+              ))}
+            </ul>
+          </React.Fragment>
+        ) : null,
       )}
     </>
   );
@@ -302,7 +361,7 @@ export const FolderOverviewView: React.FC<{ folder: HistoryFolder; onOpen: (anal
             <span className="flex-1 text-sm text-ink-body">
               {stats.analyses < 2
                 ? 'Il faut au moins deux analyses terminées dans le dossier pour les croiser.'
-                : `Le modèle compare les ${stats.analyses} synthèses du dossier, puis rédige chaque thème commun à partir des documents d’origine : ce que dit chaque analyse, accords, divergences et recommandations réunies.`}
+                : `Le modèle compare les ${stats.analyses} synthèses du dossier, puis rédige chaque thème commun à partir des documents d’origine : ce que dit chaque analyse et ce que chacune apporte en propre ; accords, divergences, recommandations, chiffres clés ou questions ouvertes n’apparaissent que s’il y en a.`}
               {synthesis?.status === 'failed' && <span className="block text-danger-text">{synthesis.error}</span>}
             </span>
             {modelPicker}

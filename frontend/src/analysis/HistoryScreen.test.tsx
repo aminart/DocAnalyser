@@ -180,6 +180,7 @@ describe('HistoryScreen', () => {
           },
         ],
         agreements: ['Le premier jour compte.'], divergences: [], recommendations: [{ title: 'Préparer la veille', analyses: [0, 1] }],
+        specifics: [{ analysis: 1, text: 'Seule à interroger les managers.' }], key_figures: [], open_questions: ['Quel budget ?'], evolution: [],
       },
     });
     api.startFolderSynthesis.mockResolvedValue({ status: 'running', error: null, model_name: 'qwen' });
@@ -202,6 +203,13 @@ describe('HistoryScreen', () => {
     expect(screen.getByText('Préparer la veille')).toBeTruthy();
     expect(screen.getByText('Tuteur nommé à J+3.')).toBeTruthy(); // ce que dit chaque analyse, dans sa case
     expect(screen.getByText(/À vérifier, introuvable dans les documents : 3/)).toBeTruthy();
+    // Rubriques adaptées : apports propres et rubriques remplies affichés, les vides masquées
+    expect(screen.getByText('Ce que chaque analyse apporte en propre')).toBeTruthy();
+    expect(screen.getByText('Seule à interroger les managers.')).toBeTruthy();
+    expect(screen.getByText('Quel budget ?')).toBeTruthy();
+    expect(screen.queryByText('Divergences')).toBeNull();
+    expect(screen.queryByText('Chiffres clés')).toBeNull();
+    expect(screen.queryByText('Évolution dans le temps')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /Parcours/ }));
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }));

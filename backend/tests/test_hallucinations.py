@@ -258,10 +258,10 @@ def test_synthese_de_dossier_courte():
                 for i in range(3)]
     out = folder_service._normalize_plan({
         "themes": [{"title": f"Seul {k}", "analyses": [1]} for k in range(3)]
-        + [{"title": f"Partagé {k}", "analyses": [1, 2]} for k in range(6)],
+        + [{"title": f"Partagé {k}", "analyses": [1, 2]} for k in range(10)],
         "recommendations": [{"title": f"Reco {k}", "analyses": [1]} for k in range(8)],
     }, analyses)
-    assert [t["title"] for t in out["themes"]] == [f"Partagé {k}" for k in range(5)]
+    assert [t["title"] for t in out["themes"]] == [f"Partagé {k}" for k in range(8)]
     assert len(out["recommendations"]) == 5
     few = folder_service._normalize_plan({"themes": [{"title": "Partagé", "analyses": [1, 2]}, {"title": "Seul A", "analyses": [1]},
                                                      {"title": "Seul B", "analyses": [2]}, {"title": "Seul C", "analyses": [3]}]},
@@ -271,7 +271,36 @@ def test_synthese_de_dossier_courte():
     per_theme = [[{"text": f"T{t} accord {k}"} for k in range(3)] for t in range(3)] + [[{"text": "T0 ACCORD 0"}]]
     picked = folder_service._round_robin(per_theme, folder_service.MAX_AGREEMENTS)
     assert [x["text"] for x in picked] == ["T0 accord 0", "T1 accord 0", "T2 accord 0", "T0 accord 1"]
-    assert "3 à 5 au plus" in folder_service.PLAN_PROMPT
+    assert "3 à 8" in folder_service.PLAN_PROMPT
+
+
+def test_synthese_de_dossier_rubriques_adaptees():
+    analyses = [svc.Analysis(id=f"r{i}", mode="global", level="detail", model_id="T:m", language="fr", cite=True,
+                             documents=[], created_at=datetime.now(), status="done", result={"themes": []})
+                for i in range(3)]
+    out = folder_service._normalize_plan({
+        "summary": "Résumé.",
+        "themes": [{"title": "Accès", "analyses": [1, 2, 3]}],
+        "specifics": [{"analysis": 2, "text": "Seule à parler des aidants."}, {"analysis": 2, "text": "Doublon"},
+                      {"analysis": 9, "text": "Analyse inexistante"}, {"analysis": 1, "text": "Interroge 40 agents."}],
+        "key_figures": [{"text": f"{k} %", "analysis": 1} for k in range(10)],
+        "open_questions": ["Quel budget ?", ""],
+    }, analyses)
+    # Une ligne par analyse, dans l'ordre, sans doublon ni analyse inconnue
+    assert out["specifics"] == [{"analysis": 0, "text": "Interroge 40 agents."},
+                                {"analysis": 1, "text": "Seule à parler des aidants."}]
+    assert len(out["key_figures"]) == folder_service.MAX_FIGURES and out["key_figures"][0]["analyses"] == [0]
+    assert out["open_questions"] == ["Quel budget ?"]
+    # Rubriques non justifiées : vides, donc absentes de l'export
+    assert out["evolution"] == [] and out["recommendations"] == []
+    result = {**out, "agreements": [], "divergences": []}
+    folder_service._flag_facts(result, FactChecker("Interroge 40 agents. 0 % 1 %", []))
+    assert result["specifics"][0].get("unverified") is None
+    assert "unverified" not in result["key_figures"][0] and result["key_figures"][2].get("unverified")
+    md = folder_service.to_markdown("Dossier", {**result, "analysis_titles": ["A", "B", "C"]})
+    assert "## Ce que chaque analyse apporte en propre" in md and "**B** : Seule à parler des aidants." in md
+    assert "## Chiffres clés" in md and "## Questions ouvertes" in md
+    assert "## Évolution dans le temps" not in md and "## Recommandations" not in md and "## Divergences" not in md
 
 
 def test_synthese_de_dossier_modele_choisi(monkeypatch):

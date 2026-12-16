@@ -299,6 +299,14 @@ export interface FolderSynthesis {
   agreement_unverified?: string[][];
   divergences?: { text: string; analyses: number[]; sources?: SourceRef[]; unverified?: string[] }[];
   recommendations?: { title: string; analyses: number[]; unverified?: string[] }[];
+  /** Ce que chaque analyse apporte en propre (une ligne par analyse qui a quelque chose de propre). */
+  specifics?: { analysis: number; text: string; unverified?: string[] }[];
+  /** Rubriques facultatives : vides (et masquées) quand les analyses ne les justifient pas. */
+  key_figures?: { text: string; analyses: number[]; unverified?: string[] }[];
+  open_questions?: string[];
+  open_questions_unverified?: string[][];
+  evolution?: string[];
+  evolution_unverified?: string[][];
 }
 
 /** Thème commun d'un dossier ; positions : ce qu'en dit chaque analyse (index dans analysis_titles). */
