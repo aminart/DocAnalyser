@@ -93,9 +93,9 @@ const Synthesis: React.FC<{
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr>
-              <th className="border-b border-line px-2 py-1.5 text-left text-xs font-semibold text-ink-muted">Thème</th>
+              <th className={`${written ? "w-[230px]" : ""} border-b border-line px-2 py-1.5 text-left text-xs font-semibold text-ink-muted`}>Thème</th>
               {titles.map((t, i) => (
-                <th key={i} title={t} className={`${written ? 'min-w-[180px]' : 'w-[96px]'} border-b border-line px-1 py-1.5 text-center text-[11.5px] font-semibold leading-tight text-ink-muted`}>
+                <th key={i} title={t} className={`${written ? 'min-w-[180px] px-2 text-left' : 'w-[96px] px-1 text-center'} border-b border-line py-1.5 text-[11.5px] font-semibold leading-tight text-ink-muted`}>
                   <span className="line-clamp-2">{t}</span>
                 </th>
               ))}
