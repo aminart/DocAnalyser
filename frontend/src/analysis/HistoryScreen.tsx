@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { analysisApi } from './api';
+import { FolderDashboard } from './FolderDashboard';
 import { FolderOverviewView } from './FolderOverview';
 import { QuestionScope, QuestionsView } from './QuestionsPanel';
 import { AnalysisStatus, AnalysisSummary, FolderQuestions, HistoryFolder } from './types';
@@ -13,7 +14,7 @@ const STATUS: Record<AnalysisStatus, [string, string, string]> = {
 };
 
 /** Filtre de la colonne des dossiers : toutes les analyses, celles sans dossier, ou un dossier. */
-type FolderTab = 'overview' | 'analyses' | 'questions';
+type FolderTab = 'overview' | 'dashboard' | 'analyses' | 'questions';
 
 const ALL = '*';
 const NONE = '';
@@ -412,6 +413,7 @@ export const HistoryScreen: React.FC<{
               {(
                 [
                   ['overview', 'Vue d’ensemble'],
+                  ['dashboard', 'Tableau de bord'],
                   ['analyses', `Analyses (${counts[current.id] ?? 0})`],
                   ['questions', 'Questions'],
                 ] as const
@@ -442,6 +444,7 @@ export const HistoryScreen: React.FC<{
               if (it) onOpen(it);
             }} />
           )}
+          {current && tab === 'dashboard' && <FolderDashboard folder={current} />}
           {asking && current && <FolderQuestionsView folder={current} />}
 
           {listing && cleaning && (

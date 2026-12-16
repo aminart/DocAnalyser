@@ -7,6 +7,11 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ### Ajouté
 
+- Tableau de bord d'un dossier (nouvel onglet) : tuiles (analyses, documents, points clés, sources, période), fiabilité
+  des synthèses (points sourcés, à vérifier, sans source), « Qui parle de quoi » (thèmes communs × analyses), chiffres
+  clés, frise des analyses, synthèse croisée en un coup d'œil et sujets repris par plusieurs analyses. Aucun appel au
+  modèle : tout vient des analyses et de la synthèse croisée enregistrée ; une section sans données n'est pas affichée
+  et un chiffre « à vérifier » n'y figure jamais.
 - Contrôle des faits dans les synthèses : chaque chiffre, date ou nom propre d'un point clé, d'un résumé de thème
   ou de « En bref » qui ne figure nulle part dans les documents est signalé « À vérifier » (à l'écran et dans les
   exports), comme les citations introuvables. Contrôle sans le modèle, donc sans temps d'analyse en plus.
