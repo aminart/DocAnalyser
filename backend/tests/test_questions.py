@@ -150,7 +150,7 @@ def test_routes_questions(fixtures_dir, gemini, monkeypatch):
 
 
 def test_question_a_tout_un_dossier_documents_et_syntheses(fixtures_dir, gemini, monkeypatch):
-    """Le dossier est interrogé d'un coup : documents des analyses actives, synthèses de toutes (archivées comprises)."""
+    """Le dossier est interrogé d'un coup : documents des analyses actives, synthèse des seules archivées."""
     seen = []
 
     async def fake_complete(spec, system, user, want_json=True, on_text=None):
@@ -163,6 +163,7 @@ def test_question_a_tout_un_dossier_documents_et_syntheses(fixtures_dir, gemini,
     parcours = svc.store_document((fixtures_dir / "entretiens_parcours.txt").read_bytes(), "parcours.txt")
     cr = svc.store_document((fixtures_dir / "compte_rendu_6_sujets.txt").read_bytes(), "cr.txt")
     active = _analysis([parcours], "qa-dossier-1")
+    active.title, active.markdown = "Active", "# Active\n\nLe simulateur de tarif inventé par le modèle."
     archived = _analysis([cr], "qa-dossier-2")
     archived.title, archived.markdown = "Archivée", "# Archivée\n\nLe simulateur de tarif est le point d'entrée principal."
     ailleurs = _analysis([cr], "qa-dossier-3")  # hors du dossier : pas interrogée
@@ -182,6 +183,7 @@ def test_question_a_tout_un_dossier_documents_et_syntheses(fixtures_dir, gemini,
     item = asyncio.run(go())
     assert item["status"] == "done", item["error"]
     assert "simulateur de tarif" in seen[0] and "Synthèse – Archivée.md" in seen[0]
+    assert "Synthèse – Active.md" not in seen[0]  # ses documents d'origine existent : sa synthèse n'est pas lue
     assert "compte_rendu" not in seen[0] and "[SOURCE: cr.txt" not in seen[0]  # document supprimé, autre analyse hors dossier
     assert item["sources"] == [{"document": "parcours.txt", "location": "L4", "found": True},
                                {"document": "Synthèse – Archivée.md", "location": "L2", "found": True}]

@@ -5,6 +5,55 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ## [Non publié]
 
+### Ajouté
+
+- Contrôle des faits dans les synthèses : chaque chiffre, date ou nom propre d'un point clé, d'un résumé de thème
+  ou de « En bref » qui ne figure nulle part dans les documents est signalé « À vérifier » (à l'écran et dans les
+  exports), comme les citations introuvables. Contrôle sans le modèle, donc sans temps d'analyse en plus.
+- Contrôle par source : un chiffre ou un nom présent dans les documents, mais pas dans le passage que cite le point,
+  est signalé « À vérifier, absent du passage cité » (souvent un fait attribué à la mauvaise personne ou au
+  mauvais lieu). Un point qui ne s'appuie que sur une image lue par le modèle de vision le dit aussi.
+- Oublis : quand la fin d'un long document n'est jamais citée par la synthèse, l'écran de résultat le signale.
+- Option « Relecture de fidélité » au lancement : le modèle relit chaque point face à son passage d'origine,
+  corrige ce qui n'y figure pas et retire ce qui n'est pas appuyé (les points retirés restent listés sous le
+  thème). L'analyse dure environ un tiers de plus.
+- Synthèse croisée d'un dossier : pour les analyses non archivées, le modèle reçoit aussi des extraits des
+  documents d'origine (thème par thème) et s'en sert pour vérifier les synthèses ; points d'accord et
+  divergences citent leurs sources.
+- Synthèse croisée d'un dossier plus précise et adaptée au contenu : 3 à 8 thèmes communs (partagés par au moins
+  deux analyses), puis « Ce que chaque analyse apporte en propre » (une ligne par analyse). Les autres rubriques
+  n'apparaissent que si les analyses les justifient : points d'accord et divergences (4 au plus), recommandations
+  (5 au plus), chiffres clés (6), questions ouvertes (4), évolution dans le temps (vagues successives, 4). Une
+  phrase concrète par élément (chiffre, nom, échéance) plutôt qu'une formule générale.
+- Synthèse croisée d'un dossier rédigée thème par thème : le modèle choisit d'abord les thèmes communs, puis rédige
+  chacun avec les synthèses des analyses concernées et des extraits de leurs documents d'origine. Chaque thème
+  commun est une fiche (plus de tableau à faire défiler) : ce qu'en dit chaque analyse, avec ses sources, et les
+  analyses qui n'en parlent pas. Les chiffres et noms
+  introuvables dans le dossier sont signalés « À vérifier ». Le modèle se choisit avant de lancer ou de refaire
+  la synthèse (par défaut, celui de la dernière analyse).
+- Questions sur un dossier : les réponses s'appuient sur les documents d'origine ; la synthèse d'une analyse ne
+  sert plus que si l'analyse est archivée (il ne reste rien d'autre), et une réponse qui s'y appuie le dit.
+
+### Modifié
+
+- Moins d'hallucinations avec les modèles d'une passerelle (Mistral Small, Mistral Medium…) : une requête ne
+  dépasse plus 48 000 tokens (`GATEWAY_MAX_REQUEST_TOKENS`). Ces modèles deviennent moins fidèles sur un très long
+  texte lu d'un bloc ; un document plus long est analysé par lots, chaque thème rédigé depuis ses passages d'origine.
+- Consignes de longueur : les longueurs des niveaux « Détaillé » et « Très détaillé » sont des maximums ; exemples,
+  verbatim et nuance seulement si les documents en contiennent. Le modèle ne « complète » plus pour atteindre la
+  longueur demandée.
+
+### Corrigé
+
+- Gros documents : un thème dont les passages d'origine ne tiennent pas dans une requête est rédigé en plusieurs
+  parties, au lieu d'écrire ses derniers points sans leur texte d'origine.
+- Gros documents : une citation introuvable dans les documents dès l'extraction n'est plus reprise comme
+  verbatim, seulement comme propos rapporté.
+- Ollama : la fenêtre réellement ouverte est aussi lue pour un Ollama installé sur un serveur, et pour
+  l'approfondissement ; les Questions respectent la taille de requête des modèles locaux. Une réponse trop longue
+  n'est plus poursuivie au-delà de la fenêtre (le début du document aurait été coupé sans prévenir) : la synthèse
+  passe à l'analyse par lots.
+
 ## [2.17.0] — 2026-12-14
 
 ### Ajouté

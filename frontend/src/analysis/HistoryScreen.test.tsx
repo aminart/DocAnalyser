@@ -16,6 +16,13 @@ vi.mock('./api', () => ({
     listFolderQuestions: vi.fn(),
     folderOverview: vi.fn(() => Promise.resolve({ analyses: [], stats: { analyses: 0, documents: 0, themes: 0, points: 0, sources: 0, first: null, last: null }, synthesis: null })),
     startFolderSynthesis: vi.fn(),
+    listModels: vi.fn(() =>
+      Promise.resolve([
+        { id: 'M:qwen', name: 'qwen', provider_label: 'Ollama', configured: true },
+        { id: 'M:mistral', name: 'mistral-medium', provider_label: 'Passerelle', configured: true },
+        { id: 'M:off', name: 'absent', provider_label: '', configured: false },
+      ]),
+    ),
     folderSynthesisExportUrl: vi.fn(() => '#'),
     askFolderQuestion: vi.fn(),
     clearFolderQuestions: vi.fn(),
@@ -139,7 +146,7 @@ describe('HistoryScreen', () => {
     fireEvent.click(await within(nav).findByRole('button', { name: /Projet RH/ }));
     fireEvent.click(screen.getByRole('tab', { name: 'Questions' }));
     expect(await screen.findByText(/2 analyses terminées/)).toBeTruthy();
-    expect(screen.getByText(/1 analyse archivée : synthèse seule/)).toBeTruthy();
+    expect(screen.getByText(/et la synthèse de l’analyse archivée/)).toBeTruthy();
     expect(screen.queryByText('Entretiens RH')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Que disent les analyses sur « Accueil » ?' }));
@@ -165,8 +172,15 @@ describe('HistoryScreen', () => {
       ...base,
       synthesis: {
         status: 'done', error: null, model_name: 'qwen', created_at: '2026-12-14T19:00:00Z', analysis_titles: ['Parcours', 'Freins'],
-        stale: false, summary: 'Le premier jour pose problème.', themes: [{ title: 'Accès', description: 'En retard.', analyses: [0, 1] }],
+        stale: false, summary: 'Le premier jour pose problème.', themes: [
+          { title: 'Accès', description: 'En retard.', analyses: [0, 1] },
+          {
+            title: 'Tutorat', description: 'Suivi.', analyses: [0, 1],
+            positions: [{ analysis: 0, text: 'Tuteur nommé à J+3.', unverified: ['3'] }, { analysis: 1, text: 'Pas de tuteur.' }],
+          },
+        ],
         agreements: ['Le premier jour compte.'], divergences: [], recommendations: [{ title: 'Préparer la veille', analyses: [0, 1] }],
+        specifics: [{ analysis: 1, text: 'Seule à interroger les managers.' }], key_figures: [], open_questions: ['Quel budget ?'], evolution: [],
       },
     });
     api.startFolderSynthesis.mockResolvedValue({ status: 'running', error: null, model_name: 'qwen' });
@@ -179,11 +193,23 @@ describe('HistoryScreen', () => {
     expect(screen.getByText('Premier jour')).toBeTruthy();
     expect(screen.getByText(/archivée/)).toBeTruthy();
 
+    const picker = await screen.findByRole('combobox', { name: /Modèle/ });
+    expect(within(picker).queryByText(/absent/)).toBeNull(); // modèle non configuré : pas proposé
+    fireEvent.change(picker, { target: { value: 'M:mistral' } });
     fireEvent.click(screen.getByRole('button', { name: 'Faire la synthèse du dossier' }));
-    await waitFor(() => expect(api.startFolderSynthesis).toHaveBeenCalledWith('f-rh'));
+    await waitFor(() => expect(api.startFolderSynthesis).toHaveBeenCalledWith('f-rh', 'M:mistral'));
     expect(await screen.findByText('Le premier jour pose problème.', {}, { timeout: 4000 })).toBeTruthy();
-    expect(screen.getByRole('img', { name: 'Freins : aborde ce thème' })).toBeTruthy();
+    expect(screen.getByText('Abordé par : Parcours, Freins')).toBeTruthy(); // ancienne synthèse, sans positions
     expect(screen.getByText('Préparer la veille')).toBeTruthy();
+    expect(screen.getByText('Tuteur nommé à J+3.')).toBeTruthy(); // ce que dit chaque analyse, dans sa case
+    expect(screen.getByText(/À vérifier, introuvable dans les documents : 3/)).toBeTruthy();
+    // Rubriques adaptées : apports propres et rubriques remplies affichés, les vides masquées
+    expect(screen.getByText('Ce que chaque analyse apporte en propre')).toBeTruthy();
+    expect(screen.getByText('Seule à interroger les managers.')).toBeTruthy();
+    expect(screen.getByText('Quel budget ?')).toBeTruthy();
+    expect(screen.queryByText('Divergences')).toBeNull();
+    expect(screen.queryByText('Chiffres clés')).toBeNull();
+    expect(screen.queryByText('Évolution dans le temps')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /Parcours/ }));
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }));

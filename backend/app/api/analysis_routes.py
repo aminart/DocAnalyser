@@ -47,6 +47,8 @@ class AnalysisCreate(BaseModel):
     vision_model_id: str = ""
     # Gros documents : False = synthèse courte (longueur bornée, détail en annexe) ; True = tout rédiger
     full_length: bool = False
+    # Relecture de fidélité : chaque point relu par le modèle face à ses passages d'origine (analyse plus longue)
+    review: bool = False
     # Analyse personnalisée : consigne, plan, ton et rubrique finale (obligatoire en mode « custom »)
     custom: CustomSpec | None = None
     # Dossier de l'historique où ranger l'analyse ; vide = sans dossier
@@ -118,7 +120,7 @@ async def create_analysis(payload: AnalysisCreate) -> dict:
         analysis = svc.create_analysis(
             payload.document_ids, payload.mode, payload.level, payload.model_id, payload.language, payload.cite,
             payload.sections, payload.vision_model_id, payload.full_length,
-            payload.custom.model_dump() if payload.custom else None, payload.folder_id,
+            payload.custom.model_dump() if payload.custom else None, payload.folder_id, payload.review,
         )
     except svc.AnalysisError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -259,11 +261,16 @@ async def folder_overview(folder_id: str) -> dict:
     return folder_service.overview(_folder(folder_id))
 
 
+class FolderSynthesisStart(BaseModel):
+    # Modèle choisi pour la synthèse croisée ; vide = celui de l'analyse la plus récente du dossier
+    model_id: str = Field(default="", max_length=200)
+
+
 @router.post("/folders/{folder_id}/synthesis", status_code=202)
-async def start_folder_synthesis(folder_id: str) -> dict:
+async def start_folder_synthesis(folder_id: str, payload: FolderSynthesisStart | None = None) -> dict:
     """Lance (ou refait) la synthèse croisée des analyses terminées du dossier."""
     try:
-        return folder_service.start_synthesis(_folder(folder_id))
+        return folder_service.start_synthesis(_folder(folder_id), payload.model_id if payload else "")
     except svc.AnalysisError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -317,7 +324,7 @@ async def clear_folder_questions(folder_id: str) -> Response:
 @router.get("/folders/{folder_id}/source")
 async def get_folder_source(folder_id: str, document: str = "", location: str = "", text: str = "") -> dict:
     """Passage d'origine d'une source citée dans une réponse sur le dossier."""
-    _, docs = qa_service.folder_corpus(_folder(folder_id))
+    _, docs = qa_service.folder_corpus(_folder(folder_id), all_syntheses=True)
     return _source_in(docs, document, location, text)
 
 

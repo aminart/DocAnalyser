@@ -81,6 +81,30 @@ QUOTE_NOTES = {
 }
 
 
+def fact_note(facts: list[str] | None) -> str:
+    """Chiffres et noms propres introuvables dans les documents (contrôle des faits), signalés à vérifier."""
+    if not facts:
+        return ""
+    s = "s" if len(facts) > 1 else ""
+    return f"_À vérifier, introuvable{s} dans les documents : {', '.join(facts)}_"
+
+
+def off_source_note(facts: list[str] | None) -> str:
+    """Chiffres et noms présents dans les documents, mais pas dans les passages que cite le point."""
+    if not facts:
+        return ""
+    s = "s" if len(facts) > 1 else ""
+    return f"_À vérifier, absent{s} du passage cité : {', '.join(facts)}_"
+
+
+VISION_NOTE = "_D'après une image lue par le modèle de vision : lecture à vérifier_"
+
+
+def _from_image(point: dict) -> bool:
+    found = [s for s in point.get("sources", []) if s.get("found") is not False]
+    return bool(found) and all(s.get("vision") for s in found)
+
+
 # Début de l'annexe détaillée : l'export « sans annexe » coupe le texte ici (même s'il a été modifié à la main).
 ANNEX_MARK = "<!-- annexe -->"
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+(?=[A-ZÀ-ÝÉ«\"])")
@@ -122,11 +146,14 @@ def to_markdown(analysis: Analysis) -> str:
         "",
         r.get("brief", "").replace("*", "**") if r.get("brief") else "",
         "",
+        *([fact_note(r["brief_unverified"]), ""] if r.get("brief_unverified") else []),
     ]
     if r.get("kind") == "themes":
         for i, t in enumerate(r["themes"], start=1):
             lines += [f"## {i}. {t['title']}", ""]
             lines += [*_paragraphs(t["summary"]), ""]
+            if note := fact_note(t.get("unverified")):
+                lines += [note, ""]
             if t.get("note"):
                 lines += [f"_{t['note']}_", ""]
             for p in t["points"]:
@@ -135,6 +162,10 @@ def to_markdown(analysis: Analysis) -> str:
                 lines.append(f"- **{p['lead']}**" + ("  " if p["body"] or src else ""))
                 if p["body"]:
                     lines.append(f"  {p['body']}" + ("  " if src else ""))
+                for note in (fact_note(p.get("unverified")), off_source_note(p.get("off_source")),
+                             VISION_NOTE if _from_image(p) else ""):
+                    if note:
+                        lines.append(f"  {note}" + ("  " if src else ""))
                 if src:
                     lines.append(f"  _Sources : {src}_")
             lines.append("")

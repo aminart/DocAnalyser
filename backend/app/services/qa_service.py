@@ -169,8 +169,14 @@ def index_for(documents: list["StoredDocument"]) -> BM25:
 
 
 def budget_chars(spec: "ModelSpec") -> int:
-    """Taille des extraits envoyés pour une question : QA_CONTEXT_TOKENS, sans dépasser la fenêtre du modèle."""
-    window = max(4_000, spec.context_tokens - svc.RESERVED_TOKENS)
+    """Taille des extraits envoyés pour une question : QA_CONTEXT_TOKENS, sans dépasser la fenêtre du modèle.
+
+    La fenêtre est celle des analyses (plafonds des modèles locaux et des passerelles compris) : avec Ollama,
+    une question plus longue que sa fenêtre serait coupée sans prévenir.
+    """
+    from app.services.batch_pipeline import window_tokens
+
+    window = max(4_000, window_tokens(spec) - svc.RESERVED_TOKENS)
     return int(min(settings.QA_CONTEXT_TOKENS, window) * svc.CHARS_PER_TOKEN)
 
 
@@ -250,6 +256,8 @@ KEYWORDS_PROMPT = (
     'Réponds uniquement avec un objet JSON : {"keywords": ["...", "..."]}'
 )
 
+SYNTHESIS_PREFIX = "Synthèse – "  # synthèse d'une analyse lue comme un document (questions sur un dossier)
+
 ANSWER_PROMPT = f"""Tu réponds à une question sur un corpus de documents, à partir des seuls extraits fournis.
 
 Règles de fidélité, à respecter strictement :
@@ -259,6 +267,7 @@ Règles de fidélité, à respecter strictement :
 - Si les documents se contredisent, présente chaque position avec sa source.
 - Cite la source de chaque affirmation juste après elle, au format [[nom exact du document | repère]]. Le repère est celui de la ligne qui porte l'information (L12, §4, 00:01:10) ou, pour une page ou une slide, son repère (Page 3, Slide 2). Plusieurs sources : [[a.docx | L4]] [[b.pdf | Page 2]].
 - Un verbatim se met entre guillemets « » et doit être recopié mot pour mot.
+- Un extrait dont le document commence par « {SYNTHESIS_PREFIX} » vient d'une synthèse rédigée par un modèle, pas d'un document d'origine : quand tu t'appuies dessus, dis-le (« d'après la synthèse … »), et préfère un document d'origine qui dit la même chose.
 
 Forme : réponds dans la langue de la question, de façon directe et concise (la réponse d'abord, puis les précisions utiles). Markdown simple autorisé : paragraphes, listes à puces, **gras**. Pas de titre."""
 
@@ -423,7 +432,6 @@ def clear(analysis: "Analysis") -> None:
 # Questions à tout un dossier de l'historique
 # ---------------------------------------------------------------------------
 
-SYNTHESIS_PREFIX = "Synthèse – "
 
 
 def _synthesis_doc(analysis: "Analysis") -> "StoredDocument":
@@ -439,8 +447,13 @@ def _synthesis_doc(analysis: "Analysis") -> "StoredDocument":
                           f"{len(lines)} lignes", max(1, len(lines) // 40), [AnchoredTextBlock(name, "L1", content)])
 
 
-def folder_corpus(folder_id: str) -> tuple[list["Analysis"], list["StoredDocument"]]:
-    """Analyses terminées du dossier, et le corpus : leurs documents d'origine (une fois chacun) et leurs synthèses."""
+def folder_corpus(folder_id: str, all_syntheses: bool = False) -> tuple[list["Analysis"], list["StoredDocument"]]:
+    """Analyses terminées du dossier, et le corpus : leurs documents d'origine (une fois chacun), et la synthèse des
+    analyses qui n'ont plus de documents (archivées), seule trace qui en reste.
+
+    Une synthèse peut contenir des erreurs du modèle : quand les documents d'origine existent, la réponse s'appuie
+    sur eux seuls. all_syntheses : toutes les synthèses (pour retrouver la source d'une ancienne réponse).
+    """
     analyses = sorted((a for a in svc.ANALYSES.values() if a.folder_id == folder_id and a.status == "done"),
                       key=lambda a: a.created_at)
     docs: list[StoredDocument] = []
@@ -452,7 +465,8 @@ def folder_corpus(folder_id: str) -> tuple[list["Analysis"], list["StoredDocumen
                 seen_names.add(d.name)
                 docs.append(d)
     for a in analyses:
-        if a.markdown.strip():
+        has_docs = any(d.blocks for d in a.documents)
+        if a.markdown.strip() and (all_syntheses or not has_docs):
             docs.append(_synthesis_doc(a))
     return analyses, docs
 

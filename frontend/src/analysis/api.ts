@@ -46,6 +46,7 @@ export const analysisApi = {
     vision_model_id?: string;
     /** Gros documents : tout rédiger (true) plutôt qu'une synthèse courte avec le détail en annexe. */
     full_length?: boolean;
+    review?: boolean;
     /** Analyse personnalisée : consigne, plan, ton et rubrique finale. */
     custom?: CustomSpec;
     /** Dossier de l'historique où ranger l'analyse ; absent = sans dossier. */
@@ -108,7 +109,12 @@ export const analysisApi = {
   folderOverview: (id: string) => request<FolderOverview>(`/folders/${id}/overview`),
 
   /** Lance (ou refait) la synthèse croisée des analyses terminées du dossier. */
-  startFolderSynthesis: (id: string) => request<FolderSynthesis>(`/folders/${id}/synthesis`, { method: 'POST' }),
+  startFolderSynthesis: (id: string, modelId = '') =>
+    request<FolderSynthesis>(`/folders/${id}/synthesis`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model_id: modelId }),
+    }),
 
   folderSynthesisExportUrl: (id: string, format: 'md' | 'docx' | 'pdf' | 'html') =>
     `${API_BASE}/folders/${id}/synthesis/export?format=${format}`,

@@ -221,6 +221,7 @@ export const ConfigScreen: React.FC<{
   const [folderId, setFolderId] = useState(folder);
   // Gros documents : synthèse courte par défaut (détail en annexe) ; true = tout rédiger, comme avant la 2.9.0
   const [fullLength, setFullLength] = useState(false);
+  const [review, setReview] = useState(false);
   const [visionId, setVisionId] = useState<string | null>(readVision);
   const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -407,6 +408,7 @@ export const ConfigScreen: React.FC<{
         language,
         cite,
         full_length: mode !== 'flow' && fullLength,
+        review: mode !== 'flow' && review,
         custom:
           mode === 'custom'
             ? { ...custom, plan: custom.plan.filter((p) => p.title.trim()), instruction: custom.instruction.trim() || custom.request.trim() }
@@ -869,6 +871,31 @@ export const ConfigScreen: React.FC<{
                     {fullLength
                       ? 'Chaque élément relevé devient un point clé : la synthèse peut dépasser cent pages.'
                       : 'Désactivé : un gros document donne une synthèse de quelques pages, le détail complet en annexe. Les petits documents ne changent pas.'}
+                  </span>
+                </div>
+              )}
+              {mode !== 'flow' && (
+                <div className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={review}
+                    aria-describedby="review-help"
+                    onClick={() => setReview((c) => !c)}
+                    className="flex min-h-8 items-center justify-between gap-3 border-none bg-transparent p-0 text-left text-sm text-ink"
+                  >
+                    Relecture de fidélité
+                    <span
+                      className={`box-border flex h-[22px] w-[38px] shrink-0 items-center rounded-full p-[3px] transition ${
+                        review ? 'justify-end bg-primary' : 'justify-start bg-line-strong'
+                      }`}
+                    >
+                      <span className="h-4 w-4 rounded-full bg-surface" />
+                    </span>
+                  </button>
+                  <span id="review-help" className="text-xs leading-normal text-ink-muted">
+                    {review
+                      ? 'Le modèle relit chaque point face à son passage d’origine, corrige ce qui n’y figure pas et retire ce qui n’est pas appuyé. L’analyse dure environ un tiers de plus.'
+                      : 'Désactivée : les chiffres et noms introuvables dans les documents restent signalés « À vérifier ».'}
                   </span>
                 </div>
               )}

@@ -337,3 +337,35 @@ def test_export_et_import_de_modeles(client):
     assert r.status_code == 200
     assert all(p.parent == custom_service._dir() for p in custom_service._dir().iterdir())
     _vider_modeles()
+
+
+def test_relecture_de_fidelite_de_bout_en_bout(gemini, monkeypatch):
+    calls = []
+
+    async def fake_complete(spec, system_prompt, user, want_json=True, on_text=None):
+        calls.append(system_prompt)
+        if "relecteur" in system_prompt:
+            return json.dumps({"summary": "s", "points": [{"n": 1, "verdict": "corrige", "lead": "La v1 fixe 10 €"}]},
+                              ensure_ascii=False)
+        return json.dumps({
+            "title": "Prix", "brief": "b",
+            "themes": [{"title": "Prix", "summary": "s", "documents": ["v1.txt"],
+                        "points": [{"lead": "La v1 fixe 15 €", "body": "", "sources": [{"document": "v1.txt", "location": "L1"}]}],
+                        "quote": "", "quote_by": "", "nuance": ""}],
+            "actions": [],
+        }, ensure_ascii=False)
+
+    monkeypatch.setattr(svc, "_complete", fake_complete)
+    doc = _doc("v1.txt", "Le prix est de 10 €.")
+
+    async def go():
+        a = svc.create_analysis([doc.id], "global", "detail", MODEL, "fr", True, review=True)
+        await a.task
+        return a
+
+    a = asyncio.run(go())
+    assert a.status == "done", a.error
+    assert any("relecteur" in c for c in calls)
+    point = a.result["themes"][0]["points"][0]
+    assert point["lead"] == "La v1 fixe 10 €" and point["reviewed"] == "corrected" and "unverified" not in point
+    assert a.public()["review"] is True

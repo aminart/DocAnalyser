@@ -142,14 +142,14 @@ LEVEL_GUIDANCE: dict[str, str] = {
     ),
     "detail": (
         GRANULARITY_RULE + " Niveau détaillé : ne fusionne jamais deux informations distinctes dans un même point ; "
-        "chaque point est développé en 2 à 3 phrases avec un exemple tiré du corpus. "
-        "Un verbatim marquant par thème ; nuance ou divergence quand le corpus en montre une."
+        "chaque point est développé en 2 à 3 phrases quand le corpus en dit assez, avec un exemple s'il y en a un "
+        "dans le corpus. Un verbatim marquant par thème s'il y en a ; nuance ou divergence quand le corpus en montre une."
     ),
     "deep": (
         GRANULARITY_RULE + " Niveau très détaillé : un point par information distincte, et décompose aussi les "
-        "causes, conséquences et cas particuliers en points séparés ; chaque point est argumenté (3 à 5 phrases) "
-        "avec exemples, chiffres et contexte. Pour chaque thème : verbatim, nuance ou point de divergence, "
-        "sources précises pour chaque point."
+        "causes, conséquences et cas particuliers en points séparés quand le corpus les donne ; chaque point est "
+        "argumenté (3 à 5 phrases) avec les exemples, chiffres et éléments de contexte que contient le corpus. "
+        "Pour chaque thème : verbatim et nuance ou point de divergence s'il y en a, sources précises pour chaque point."
     ),
 }
 
@@ -222,7 +222,7 @@ FLOW_LEVEL_GUIDANCE: dict[str, str] = {
     ),
     "deep": (
         "Niveau très détaillé : phases fines, toutes les frictions et opportunités citées dans le corpus, "
-        "frictions prioritaires argumentées avec verbatim et fréquence."
+        "frictions prioritaires argumentées, avec verbatim et fréquence quand les documents les donnent."
     ),
 }
 
@@ -231,6 +231,9 @@ BASE_RULES = (
     "elle doit être d'une fidélité absolue au corpus. Règles impératives :\n"
     "- N'invente rien : chaque affirmation, chiffre, nom, date ou fréquence doit figurer dans le corpus. "
     "Si une information n'y est pas, laisse le champ vide plutôt que de la deviner.\n"
+    "- Les longueurs indiquées sont des maximums, jamais des objectifs : quand le corpus en dit peu, écris court. "
+    "Un point bref et exact vaut mieux qu'un point développé avec un exemple, un chiffre, une conséquence ou une "
+    "citation que les documents ne contiennent pas.\n"
     "- Ne déforme pas : conserve le sens, les nuances et les désaccords tels qu'ils sont exprimés, et reprends tels "
     "quels les chiffres, durées, montants, dates, lieux et noms utiles.\n"
     "- Les citations (verbatims) sont recopiées mot pour mot depuis le corpus, sans les reformuler ni les traduire.\n"
@@ -268,7 +271,7 @@ THEMES_SCHEMA = """{
       "points": [
         {
           "lead": "le point clé en une phrase courte",
-          "body": "développement argumenté avec exemples",
+          "body": "développement, avec les exemples que donne le corpus",
           "sources": [{"document": "nom exact du document", "location": "repère exact du passage (L12, §4, Page 3, Slide 2, 00:01:10)"}]
         }
       ],

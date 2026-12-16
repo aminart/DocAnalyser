@@ -13,8 +13,12 @@ import {
   extOf,
   modelLabel,
   CoverageNote,
+  FactNotice,
+  GapsNote,
+  OffSourceNotice,
   QuoteNotice,
   SourceRef,
+  VisionNotice,
   shortDocName,
   themeColor,
 } from './ui';
@@ -310,6 +314,7 @@ export const ThemesReport: React.FC<{
             })}
             <div className="px-3 pt-1">
               <CoverageNote coverage={result.coverage} />
+              <GapsNote gaps={result.coverage_gaps} />
             </div>
           </div>
         </aside>
@@ -327,6 +332,7 @@ export const ThemesReport: React.FC<{
             <p className="m-0 text-2xl font-normal leading-[1.45]">
               <Emphasis text={result.brief} />
             </p>
+            <FactNotice facts={result.brief_unverified} />
             <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
               {stats.map(([value, label]) => (
                 <div key={label} className="rounded-xl border border-[#343845] dark:border-line-strong px-4 py-3.5">
@@ -411,6 +417,7 @@ export const ThemesReport: React.FC<{
               {t.open && (
                 <div className="flex flex-col gap-6 px-9 pb-8 pt-2 sm:pl-[92px]">
                   <p className="m-0 text-[19px] leading-[1.6] text-ink">{t.summary}</p>
+                  <FactNotice facts={t.unverified} />
                   {t.note && <p className="m-0 text-sm italic leading-normal text-ink-muted">{t.note}</p>}
 
                   <ul className="m-0 flex list-none flex-col gap-4 p-0">
@@ -422,6 +429,12 @@ export const ThemesReport: React.FC<{
                           {p.body && (
                             <span className=" text-[17px] leading-[1.6] text-ink-body">{p.body}</span>
                           )}
+                          <FactNotice facts={p.unverified} />
+                          <OffSourceNotice facts={p.off_source} />
+                          {p.reviewed === 'corrected' && (
+                            <span className="text-xs text-ink-muted">Corrigé à la relecture de fidélité</span>
+                          )}
+                          {showSources && <VisionNotice sources={p.sources} />}
                           {showSources && p.sources.length > 0 && (
                             <span className="flex flex-wrap gap-1.5">
                               {p.sources.map((s, j) => (

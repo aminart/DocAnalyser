@@ -86,6 +86,7 @@ export interface SourceRef {
   document: string;
   location: string;
   found?: boolean; // false : le repère cité n'existe pas dans le document
+  vision?: boolean; // true : passage lu dans une image par le modèle de vision
 }
 
 /** Demande d'affichage d'un passage d'origine dans le panneau « Source ». */
@@ -110,6 +111,12 @@ export interface ThemePoint {
   lead: string;
   body: string;
   sources: SourceRef[];
+  /** Chiffres et noms propres du point introuvables dans les documents : à vérifier. */
+  unverified?: string[];
+  /** Chiffres et noms présents dans les documents, mais pas dans les passages cités par le point. */
+  off_source?: string[];
+  /** Relecture de fidélité : point réécrit pour coller à ses passages d'origine. */
+  reviewed?: 'corrected';
 }
 
 export interface Theme {
@@ -121,6 +128,8 @@ export interface Theme {
   quote_check: QuoteCheck;
   quote_by: string;
   nuance: string;
+  /** Chiffres et noms propres du résumé ou de la nuance introuvables dans les documents. */
+  unverified?: string[];
   /** Thème réécrit par « Approfondir ce thème » ; previous : version d'avant, pour y revenir. */
   deepened?: boolean;
   previous?: Theme;
@@ -170,6 +179,10 @@ export interface ThemesResult {
   kind: 'themes';
   title: string;
   brief: string;
+  /** Chiffres et noms propres de « En bref » introuvables dans les documents. */
+  brief_unverified?: string[];
+  /** Oublis probables : fin d'un long document jamais citée. */
+  coverage_gaps?: string[];
   themes: Theme[];
   actions: ActionItem[];
   sources: SourceCount[];
@@ -268,15 +281,41 @@ export interface FolderSynthesis {
   status: 'running' | 'done' | 'failed';
   error: string | null;
   model_name: string;
+  /** Modèle choisi au lancement ; vide = celui de l'analyse la plus récente. */
+  model_id?: string;
+  /** Étape en cours (choix des thèmes, rédaction n/N). */
+  step?: string;
   created_at?: string;
   analysis_titles?: string[];
   /** Le dossier a changé depuis (analyse ajoutée, retirée, terminée) : à refaire. */
   stale?: boolean;
   summary?: string;
-  themes?: { title: string; description: string; analyses: number[] }[];
+  /** Chiffres et noms introuvables dans les synthèses et documents du dossier : à vérifier. */
+  summary_unverified?: string[];
+  themes?: FolderTheme[];
   agreements?: string[];
-  divergences?: { text: string; analyses: number[] }[];
-  recommendations?: { title: string; analyses: number[] }[];
+  /** Extraits des documents d'origine qui appuient chaque point d'accord, dans le même ordre. */
+  agreement_sources?: SourceRef[][];
+  agreement_unverified?: string[][];
+  divergences?: { text: string; analyses: number[]; sources?: SourceRef[]; unverified?: string[] }[];
+  recommendations?: { title: string; analyses: number[]; unverified?: string[] }[];
+  /** Ce que chaque analyse apporte en propre (une ligne par analyse qui a quelque chose de propre). */
+  specifics?: { analysis: number; text: string; unverified?: string[] }[];
+  /** Rubriques facultatives : vides (et masquées) quand les analyses ne les justifient pas. */
+  key_figures?: { text: string; analyses: number[]; unverified?: string[] }[];
+  open_questions?: string[];
+  open_questions_unverified?: string[][];
+  evolution?: string[];
+  evolution_unverified?: string[][];
+}
+
+/** Thème commun d'un dossier ; positions : ce qu'en dit chaque analyse (index dans analysis_titles). */
+export interface FolderTheme {
+  title: string;
+  description: string;
+  analyses: number[];
+  unverified?: string[];
+  positions?: { analysis: number; text: string; sources?: SourceRef[]; unverified?: string[] }[];
 }
 
 /** Vue d'ensemble d'un dossier : chiffres, thèmes de chaque analyse, synthèse croisée enregistrée. */
@@ -334,6 +373,8 @@ export interface Analysis {
   vision_model_id?: string;
   /** Gros documents : tout rédigé plutôt qu'une synthèse courte. */
   full_length?: boolean;
+  /** Relecture de fidélité : chaque point relu par le modèle face à ses passages d'origine. */
+  review?: boolean;
   /** Durée restante estimée (secondes), mesurée sur les premiers lots ; null si inconnue. */
   eta_seconds?: number | null;
   /** Appel au modèle en cours : il lit la demande (rien reçu) ou il écrit ; null si aucun. */

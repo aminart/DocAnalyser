@@ -44,6 +44,7 @@ def test_adresse_locale_reconnue(base, local):
 
 def test_modele_local_lots_plus_petits_et_delai_plus_long(monkeypatch):
     monkeypatch.setattr(svc.settings, "LOCAL_MAX_REQUEST_TOKENS", 32_000)
+    monkeypatch.setattr(svc.settings, "GATEWAY_MAX_REQUEST_TOKENS", 0)
     assert batch_pipeline.window_tokens(_spec(local=True)) == 32_000
     assert batch_pipeline.window_tokens(_spec(local=False)) == 200_000
     assert svc.request_timeout(_spec(local=True)) == svc.settings.LOCAL_LLM_TIMEOUT_SECONDS

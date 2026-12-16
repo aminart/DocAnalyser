@@ -47,7 +47,7 @@ const smallLink = 'min-h-8 rounded-md border-none bg-transparent px-2 text-[13px
 const smallButton = 'min-h-8 rounded-lg border border-line-strong bg-surface px-3 text-[13px] font-semibold text-ink hover:bg-bg';
 const input = 'min-h-8 min-w-0 rounded-lg border border-line-strong bg-surface px-2.5 text-sm text-ink placeholder:text-ink-muted';
 
-/** Questions posées à tout le dossier : documents d'origine et synthèses de ses analyses terminées. */
+/** Questions posées à tout le dossier : documents d'origine, et synthèse des seules analyses archivées. */
 const FolderQuestionsView: React.FC<{ folder: HistoryFolder }> = ({ folder }) => {
   const [info, setInfo] = useState<FolderQuestions | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,8 +74,9 @@ const FolderQuestionsView: React.FC<{ folder: HistoryFolder }> = ({ folder }) =>
     intro: (
       <>
         Les réponses s’appuient sur les {plural(info.analyses, 'analyse')} terminée{info.analyses > 1 ? 's' : ''} du dossier :
-        leurs synthèses et {info.documents ? `leurs ${plural(info.documents, 'document')} d’origine` : 'aucun document d’origine'}
-        {info.archived ? ` (${plural(info.archived, 'analyse archivée')} : synthèse seule)` : ''}. Chaque affirmation cite sa source.
+        {info.documents ? `leurs ${plural(info.documents, 'document')} d’origine` : 'aucun document d’origine'}
+        {info.archived === 1 ? ', et la synthèse de l’analyse archivée' : ''}
+        {info.archived > 1 ? `, et la synthèse des ${info.archived} analyses archivées` : ''}. Chaque affirmation cite sa source.
       </>
     ),
     suggestions: [

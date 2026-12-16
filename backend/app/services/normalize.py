@@ -75,6 +75,76 @@ class QuoteChecker:
         return "close" if best >= self.CLOSE else "absent"
 
 
+# ---------------------------------------------------------------------------
+# Contrôle des faits : chiffres et noms propres de la synthèse absents des documents
+# ---------------------------------------------------------------------------
+
+_THOUSANDS = re.compile(r"(?<=\d)[\s\u00a0\u202f.'’](?=\d{3}(?!\d))")
+_DECIMAL = re.compile(r"(?<=\d)\.(?=\d)")
+_NUMBER = re.compile(r"(?<![\w,])\d+(?:,\d+)?")
+_NAME = re.compile(r"\b[A-ZÀ-Ý][\wÀ-ÿ-]{2,}")
+_TITLE = re.compile(r"(?:^|\s)(?:M|Mr|Dr|Pr|St|Me)\.$")  # « M. Martin » : le point n'ouvre pas une phrase
+_STARTERS = set(".!?:;«\"“(—–-•*/\n")  # après eux, une majuscule ouvre une phrase ou une citation
+# Petits nombres souvent écrits en toutes lettres dans un document et en chiffres dans la synthèse (ou l'inverse).
+_NUMBER_WORDS = {
+    0: "zéro zero", 1: "un une premier première one first", 2: "deux second seconde deuxième two", 3: "trois three",
+    4: "quatre four", 5: "cinq five", 6: "six", 7: "sept seven", 8: "huit eight", 9: "neuf nine", 10: "dix ten",
+    11: "onze eleven", 12: "douze twelve dizaine", 13: "treize thirteen", 14: "quatorze fourteen",
+    15: "quinze fifteen", 16: "seize sixteen", 17: "dix-sept seventeen", 18: "dix-huit eighteen",
+    19: "dix-neuf nineteen", 20: "vingt twenty", 30: "trente thirty", 50: "cinquante fifty moitié half",
+    100: "cent hundred", 1000: "mille thousand",
+}
+
+
+def _fold(text: str) -> str:
+    """Minuscules sans accents, chiffres écrits d'une seule façon (1 200 → 1200, 3.5 → 3,5)."""
+    import unicodedata
+
+    text = unicodedata.normalize("NFKD", text.lower())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return _DECIMAL.sub(",", _THOUSANDS.sub("", text))
+
+
+class FactChecker:
+    """Repère, dans un texte rédigé, les chiffres et noms propres qui ne figurent nulle part dans les documents.
+
+    Contrôle sans le modèle, volontairement simple : il ne juge pas le sens, mais il attrape ce qu'un modèle
+    ajoute le plus souvent en « complétant » (chiffre arrondi ou inventé, nom, date, organisme). Un fait
+    signalé est à vérifier, pas forcément faux (calcul fait par le modèle, mot traduit).
+    """
+
+    def __init__(self, corpus: str, extra: list[str] | None = None) -> None:
+        self.text = _fold(corpus + "\n" + "\n".join(extra or []))
+        self.numbers = set(_NUMBER.findall(self.text))
+        self.words = set(re.findall(r"[\w-]+", self.text))
+
+    def _number_ok(self, n: str) -> bool:
+        if n in self.numbers:
+            return True
+        value = int(n) if n.isdigit() else None
+        words = _NUMBER_WORDS.get(value, "") if value is not None else ""
+        return any(w in self.words for w in words.split())
+
+    def missing(self, text: str) -> list[str]:
+        """Chiffres et noms propres de text absents des documents, dans leur ordre d'apparition."""
+        out: list[str] = []
+        folded = _fold(text)
+        for n in _NUMBER.findall(folded):
+            if not self._number_ok(n) and n not in out:
+                out.append(n)
+        for m in _NAME.finditer(text):
+            before = text[: m.start()].rstrip()
+            if not before or (before[-1] in _STARTERS and not _TITLE.search(before)):
+                continue  # début de phrase, de citation ou de liste : la majuscule ne dit rien
+            word = m.group(0).rstrip("-")
+            if word.isupper() and len(word) <= 3:
+                continue  # sigles très courts (UX, RH…) : trop ambigus
+            key = _fold(word)
+            if key not in self.words and not all(part in self.words for part in key.split("-") if part) and word not in out:
+                out.append(word)
+        return out
+
+
 def _details(raw: Any, doc_names: list[str]) -> list[dict[str, str]]:
     out = []
     for d in raw if isinstance(raw, list) else []:
@@ -85,8 +155,12 @@ def _details(raw: Any, doc_names: list[str]) -> list[dict[str, str]]:
     return out
 
 
-def normalize_themes(data: dict[str, Any], doc_names: list[str], checker: QuoteChecker) -> dict[str, Any]:
+def normalize_themes(data: dict[str, Any], doc_names: list[str], checker: QuoteChecker,
+                     facts: FactChecker | None = None) -> dict[str, Any]:
+    """facts : contrôle des chiffres et noms propres ; chaque point (ou résumé) qui en cite un absent des
+    documents reçoit « unverified », la liste de ces faits, affichée « à vérifier »."""
     themes = []
+    unverified = (lambda text: facts.missing(text)) if facts else (lambda text: [])
     citations = {d: 0 for d in doc_names}
     for raw in data.get("themes") or []:
         if not isinstance(raw, dict) or not _s(raw.get("title")):
@@ -106,7 +180,10 @@ def normalize_themes(data: dict[str, Any], doc_names: list[str], checker: QuoteC
                 sources.append({"document": doc, "location": _s(src.get("location"))})
                 citations[doc] += 1
                 present.add(doc)
-            points.append({"lead": _s(p.get("lead")), "body": _s(p.get("body")), "sources": sources})
+            point = {"lead": _s(p.get("lead")), "body": _s(p.get("body")), "sources": sources}
+            if missing := unverified(f"{point['lead']}. {point['body']}"):
+                point["unverified"] = missing
+            points.append(point)
         themes.append({
             "title": _s(raw.get("title")),
             "summary": _s(raw.get("summary")),
@@ -116,6 +193,9 @@ def normalize_themes(data: dict[str, Any], doc_names: list[str], checker: QuoteC
             "quote_check": checker.check(_s(raw.get("quote"))),
             "quote_by": _s(raw.get("quote_by")),
             "nuance": _s(raw.get("nuance")),
+            # Chiffres et noms du résumé et de la nuance absents des documents
+            **({"unverified": missing} if (missing := unverified(
+                f"{_s(raw.get('summary'))}. {_s(raw.get('nuance'))}")) else {}),
             # Remarque sur la rédaction (éléments repris tels qu'extraits), affichée à part du résumé
             **({"note": _s(raw.get("note"))} if _s(raw.get("note")) else {}),
             # Synthèse courte des gros documents : tous les éléments extraits du thème, pour l'annexe
@@ -151,7 +231,10 @@ def normalize_themes(data: dict[str, Any], doc_names: list[str], checker: QuoteC
             "quotes": sum(1 for t in themes if t["quote"]),
             "quotes_exact": sum(1 for t in themes if t["quote_check"] == "exact"),
             "actions": len(actions),
+            # Points et résumés qui citent un chiffre ou un nom introuvable dans les documents
+            "unverified": sum(1 for t in themes for x in [t, *t["points"]] if x.get("unverified")),
         },
+        **({"brief_unverified": missing} if (missing := unverified(_s(data.get("brief")))) else {}),
     }
 
 
