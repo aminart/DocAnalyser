@@ -48,9 +48,9 @@ const Synthesis: React.FC<{
       <div className="mb-3 flex flex-wrap items-center gap-2.5">
         <span className="rounded-full bg-ia-soft px-2.5 py-0.5 text-xs font-bold text-ia">Synthèse croisée</span>
         <span className="flex-1 text-[13px] text-ink-muted">
-          Faite le {when(s.created_at)} avec {s.model_name}, à partir des {plural(titles.length, 'synthèse')} du dossier,
-          chaque thème vérifié sur des extraits des documents d’origine (sauf analyses archivées, dont il ne reste que la
-          synthèse)
+          <span title="Chaque thème est vérifié sur des extraits des documents d’origine (sauf analyses archivées, dont il ne reste que la synthèse).">
+            {when(s.created_at)} · {s.model_name} · {plural(titles.length, 'analyse')}
+          </span>
         </span>
         {modelPicker}
         <button type="button" onClick={onRedo} disabled={busy} className={smallButton}>
