@@ -89,50 +89,43 @@ const Synthesis: React.FC<{
       )}
 
       <p className={section}>Thèmes communs</p>
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-sm">
-          <thead>
-            <tr>
-              <th className={`${written ? "w-[230px]" : ""} border-b border-line px-2 py-1.5 text-left text-xs font-semibold text-ink-muted`}>Thème</th>
-              {titles.map((t, i) => (
-                <th key={i} title={t} className={`${written ? 'min-w-[180px] px-2 text-left' : 'w-[96px] px-1 text-center'} border-b border-line py-1.5 text-[11.5px] font-semibold leading-tight text-ink-muted`}>
-                  <span className="line-clamp-2">{t}</span>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {(s.themes ?? []).map((t) => (
-              <tr key={t.title} className="border-b border-surface-3 last:border-b-0">
-                <td className="px-2 py-2 align-top">
-                  <div className="font-semibold">{t.title}</div>
-                  {t.description && <div className="text-[13px] text-ink-muted">{t.description}</div>}
-                  <FactNotice facts={t.unverified} />
-                </td>
-                {titles.map((title, i) => {
-                  const pos = t.positions?.find((p) => p.analysis === i);
-                  return pos ? (
-                    <td key={i} className="px-2 py-2 align-top text-[13px] leading-snug text-ink-body">
-                      {pos.text}
-                      <Cites sources={pos.sources} />
-                      <FactNotice facts={pos.unverified} />
-                    </td>
-                  ) : (
-                  <td key={i} className="px-1 py-2 text-center align-top">
-                    <span
-                      role="img"
-                      aria-label={`${title} : ${t.analyses.includes(i) ? 'aborde ce thème' : 'n’en parle pas'}`}
-                      className={`mt-1 inline-block h-[11px] w-[11px] rounded-full ${
-                        t.analyses.includes(i) ? 'bg-accent' : 'border-[1.5px] border-line-strong bg-surface'
-                      }`}
-                    />
-                  </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="flex flex-col gap-3">
+        {(s.themes ?? []).map((t) => {
+          const absent = titles.map((_, i) => i).filter((i) => !t.analyses.includes(i) && !t.positions?.some((p) => p.analysis === i));
+          return (
+            <article key={t.title} className="rounded-xl border border-line px-4 py-3">
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                <h3 className="m-0 text-[15px] font-semibold text-ink">{t.title}</h3>
+                <span className={countTag} title={names(t.analyses)}>
+                  {t.analyses.length} analyse{t.analyses.length > 1 ? 's' : ''} sur {titles.length}
+                </span>
+              </div>
+              {t.description && <p className="m-0 mt-0.5 text-[13px] text-ink-muted">{t.description}</p>}
+              <FactNotice facts={t.unverified} />
+              {written && (t.positions?.length ?? 0) > 0 ? (
+                <ul className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0 text-sm">
+                  {t.positions!.map((p) => (
+                    <li key={p.analysis} className="flex gap-2">
+                      <span className="mt-[7px] h-[7px] w-[7px] shrink-0 rounded-full bg-accent" />
+                      <span className="min-w-0">
+                        <span className="font-semibold text-ink">{titles[p.analysis]}</span>
+                        <span className="text-ink-muted"> : </span>
+                        <span className="text-ink-body">{p.text}</span>
+                        <Cites sources={p.sources} />
+                        <FactNotice facts={p.unverified} />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="m-0 mt-1.5 text-[13px] text-ink-body">Abordé par : {names(t.analyses) || '—'}</p>
+              )}
+              {absent.length > 0 && (
+                <p className="m-0 mt-1.5 text-xs text-ink-muted">Pas abordé par : {names(absent)}</p>
+              )}
+            </article>
+          );
+        })}
       </div>
 
       {((s.agreements?.length ?? 0) > 0 || (s.divergences?.length ?? 0) > 0) && (

@@ -198,7 +198,7 @@ describe('HistoryScreen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Faire la synthèse du dossier' }));
     await waitFor(() => expect(api.startFolderSynthesis).toHaveBeenCalledWith('f-rh', 'M:mistral'));
     expect(await screen.findByText('Le premier jour pose problème.', {}, { timeout: 4000 })).toBeTruthy();
-    expect(screen.getByRole('img', { name: 'Freins : aborde ce thème' })).toBeTruthy();
+    expect(screen.getByText('Abordé par : Parcours, Freins')).toBeTruthy(); // ancienne synthèse, sans positions
     expect(screen.getByText('Préparer la veille')).toBeTruthy();
     expect(screen.getByText('Tuteur nommé à J+3.')).toBeTruthy(); // ce que dit chaque analyse, dans sa case
     expect(screen.getByText(/À vérifier, introuvable dans les documents : 3/)).toBeTruthy();
