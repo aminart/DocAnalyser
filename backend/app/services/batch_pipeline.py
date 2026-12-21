@@ -209,6 +209,9 @@ _LEGACY_FLOW_HINT = (
 )
 
 
+_LEGACY_MODES = ("global", "transcript", "notes", "flow")  # modes existant avant la 2.8.1
+
+
 def _legacy_extract_prompt(mode: str, language: str) -> str:
     """Consigne d'extraction jusqu'à la 2.8.0 (une par mode) : relit les lots déjà extraits avant la mise à jour."""
     kinds = FLOW_KINDS if mode == "flow" else THEME_KINDS
@@ -251,7 +254,11 @@ async def extract(analysis: svc.Analysis, chain: list[svc.ModelSpec], checker: s
         cached = _lot_load(key)
         if cached is None:
             # Lot extrait avant la 2.8.1 dans le même mode (ou en Parcours, qui relève tous les types).
+            # Seuls les modes de l'époque ont une ancienne consigne : Comparaison et Analyse personnalisée,
+            # venues après, n'en ont pas (les chercher faisait échouer l'analyse sur « Erreur inattendue : 'custom' »).
             for mode in dict.fromkeys((analysis.mode, "flow")):
+                if mode not in _LEGACY_MODES:
+                    continue
                 cached = _lot_load(_lot_key(chain[0], _legacy_extract_prompt(mode, analysis.language), user))
                 if cached is not None:
                     break

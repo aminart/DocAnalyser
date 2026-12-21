@@ -194,3 +194,20 @@ def test_lots_extraits_avant_la_mise_a_jour_relus(fixtures_dir, monkeypatch):
     a.mode = "flow"
     items, _, _ = asyncio.run(batch_pipeline.extract(a, [spec], svc.QuoteChecker("")))
     assert len(items) == 6 and len(calls) == first
+
+
+@pytest.mark.parametrize("mode", ["custom", "compare"])
+def test_lots_en_analyse_personnalisee_ou_comparaison(fixtures_dir, monkeypatch, tmp_path, mode):
+    """Ces modes, plus récents que les anciens lots, n'ont pas d'ancienne consigne : l'extraction ne doit pas échouer."""
+    monkeypatch.setattr(svc.settings, "STORAGE_DIR", tmp_path)
+
+    async def fake_call(analysis, chain, system_prompt, user, **kw):
+        return _answer(user)
+
+    monkeypatch.setattr(svc, "_call", fake_call)
+    monkeypatch.setattr(batch_pipeline, "budget_chars", lambda spec, cap=0: 200)
+    a = _analysis(_doc(fixtures_dir))
+    a.mode = mode
+    a.custom = {"instruction": "Repère les informations."} if mode == "custom" else {}
+    items, _, n = asyncio.run(batch_pipeline.extract(a, [_spec()], svc.QuoteChecker("")))
+    assert n == 6 and len(items) == 6
