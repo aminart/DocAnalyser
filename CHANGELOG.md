@@ -5,6 +5,8 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ## [Non publié]
 
+## [2.18.1] — 2026-12-21
+
 ### Corrigé
 
 - Analyse personnalisée de plusieurs documents (ou d'un gros document) découpée en lots : elle échouait dès
