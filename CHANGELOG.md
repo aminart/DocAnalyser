@@ -5,6 +5,12 @@ le [versionnage sémantique](https://semver.org/lang/fr/) : voir README, « Vers
 
 ## [Non publié]
 
+### Corrigé
+
+- Analyse personnalisée de plusieurs documents (ou d'un gros document) découpée en lots : elle échouait dès
+  le premier lot sur « Erreur inattendue : 'custom' ». La recherche des lots déjà extraits par une ancienne version
+  ne s'applique plus qu'aux modes qui existaient alors.
+
 ## [2.18.0] — 2026-12-16
 
 ### Ajouté
